@@ -143,6 +143,7 @@ function walk(node, out, ctx) {
             out.push(inlineCode(rawText(node)));
             return;
         }
+        if (tag === 'A' && hasClass(node, 'sent-annotation-ref')) return;
         if (tag === 'A') {
             const url = linkTarget(node);
             const label = inlineText(node, ctx);

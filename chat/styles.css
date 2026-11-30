@@ -1440,6 +1440,50 @@ html.switching-theme *::after {
     }
 }
 
+/* Sent annotations stay with their prompt, including after a reload. */
+.sent-annotations {
+    max-width: 100%;
+    font-size: 0.875rem;
+}
+.sent-annotations > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    width: max-content;
+    margin-inline-start: auto;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid hsl(var(--color-border));
+    border-radius: 999px;
+    background: hsl(var(--color-background));
+    color: hsl(var(--color-foreground));
+    font-weight: 400;
+    line-height: 1.25rem;
+    cursor: pointer;
+    list-style: none;
+}
+.sent-annotations > summary::-webkit-details-marker { display: none; }
+.sent-annotations > summary svg { color: hsl(var(--color-muted-foreground)); }
+.sent-annotations > ol {
+    margin-top: 0.375rem;
+    padding: 0.5rem 1rem 0.5rem 2rem;
+    border: 1px solid hsl(var(--color-border));
+    border-radius: 0.75rem;
+    list-style: decimal;
+    overflow-wrap: anywhere;
+}
+.sent-annotations li + li { margin-top: 0.5rem; }
+.sent-annotations blockquote, .sent-annotations p { white-space: pre-wrap; }
+.sent-annotations blockquote { color: hsl(var(--color-muted-foreground)); }
+.message-content .sent-annotation-ref {
+    margin-inline-start: 0.3em;
+    color: hsl(var(--blue-600));
+    font-weight: 400;
+    text-decoration: none;
+}
+.dark .message-content .sent-annotation-ref { color: hsl(var(--blue-500)); }
+.sent-annotation-ref::after { content: attr(aria-label); }
+.message-content .sent-annotation-ref:hover { text-decoration: underline; }
+
 /* Composer: "N annotations" chip above the text, with its list above it. */
 .composer-annotations {
     display: flex;

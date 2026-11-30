@@ -49,7 +49,28 @@ try {
     assert.deepEqual(saved.filter(m => m.role === 'user').map(m => m.content),
         ['Give me a passage.', '> A passage to annotate.\n\nKeep this comment\n\nExplain this']);
     assert.equal(await chip.isVisible(), false);
-    console.log('PASS annotation creation, keyboard review/removal, edit, re-render and accepted send');
+    async function checkSentTurn(typed) {
+        const details = page.locator('.sent-annotations').last();
+        const row = details.locator('xpath=ancestor::*[@data-message-id][1]');
+        assert.equal((await details.locator('summary').innerText()).trim(), '1 annotation');
+        assert.equal(await row.locator('.message-user').count(), typed ? 1 : 0);
+        if (typed) assert.equal((await row.locator('.message-user').innerText()).trim(), typed);
+        await page.getByRole('link', { name: 'Annotation 1', exact: true }).last().press('Enter');
+        assert.equal(await details.getAttribute('open'), '');
+        assert.equal(await details.locator('li').evaluate(el => el === document.activeElement), true);
+        assert.equal((await details.locator('blockquote').innerText()).trim(), quote);
+        return details;
+    }
+    const first = await checkSentTurn('Explain this');
+    assert.equal(await first.locator('li p').innerText(), 'Keep this comment');
+    await annotate('Only the annotation');
+    await script([{ kind: 'ok', text: 'I see the selected passage.' }]);
+    await page.locator('#send-btn').click();
+    await settled(page);
+    await checkSentTurn('');
+    await page.reload();
+    await checkSentTurn('');
+    console.log('PASS draft review, exact send payload, sent chip, inline references and reload');
 } finally {
     await stack.stop();
 }

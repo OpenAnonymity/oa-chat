@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { processMessagesForApi } from '../../chat/domain/messageContent.js';
-import { buildQuickAskMessages, buildQuickAskQuestion, normalizeQuickAskSelection, formatSelectionQuote, composeAnnotatedMessage, locateTextSpan } from '../../chat/domain/quickAsk.js';
+import { buildQuickAskMessages, buildQuickAskQuestion, normalizeQuickAskSelection, formatSelectionQuote, buildAnnotatedMessage, readSentAnnotations, composeAnnotatedMessage, locateTextSpan } from '../../chat/domain/quickAsk.js';
 
 test('normalizeQuickAskSelection trims whitespace and bounds selected text', () => {
     assert.equal(normalizeQuickAskSelection('  Open\n\nAnonymity\tProject  '), 'Open Anonymity Project');
@@ -128,4 +128,16 @@ test('Add to chat keeps code inside fences exactly', () => {
         formatSelectionQuote('Intro  \n\n```py\na = 1  \n\n\nb = 2\n```\n\n\nAfter'),
         '> Intro\n>\n> ```py\n> a = 1  \n>\n>\n> b = 2\n> ```\n>\n> After\n\n'
     );
+});
+
+test('sent annotation layout recovers only the annotated sections of the canonical prompt', () => {
+    const notes = [{ quote: 'yellow\nblue', comment: 'why?\n\nMore' }, { quote: 'second', comment: '' }];
+    for (const typed of ['', '> user-authored quote\n\n🟡']) {
+        const { content, layout } = buildAnnotatedMessage(notes, typed);
+        assert.deepEqual(readSentAnnotations(content, layout), { notes, text: typed });
+        assert.equal(layout.flat().every(Number.isSafeInteger), true);
+        assert.equal(readSentAnnotations('ordinary prompt', layout), null);
+    }
+    assert.equal(readSentAnnotations('> old quote', undefined), null);
+    assert.equal(readSentAnnotations('> old quote', [[99, 0]]), null);
 });

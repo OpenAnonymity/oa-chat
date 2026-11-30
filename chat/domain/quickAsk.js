@@ -43,15 +43,52 @@ export function formatSelectionQuote(text) {
 // then its optional comment, then whatever was typed in the composer. With no
 // annotations the typed text is returned unchanged.
 export function composeAnnotatedMessage(annotations, text) {
+    return buildAnnotatedMessage(annotations, text).content;
+}
+
+// Store only the lengths of the quoted and commented sections. History, exports
+// and inference keep one canonical prompt; the transcript can fold those sections.
+export function buildAnnotatedMessage(annotations, text) {
     const typed = String(text ?? '');
-    const list = (Array.isArray(annotations) ? annotations : [])
-        .filter(annotation => String(annotation?.quote || '').trim());
-    if (!list.length) return typed;
-    const parts = list.map(annotation => {
-        const comment = String(annotation.comment || '').trim();
-        return formatSelectionQuote(annotation.quote) + (comment ? `${comment}\n\n` : '');
-    });
-    return `${parts.join('')}${typed.trim()}`.trim();
+    const parts = [];
+    const layout = [];
+    for (const note of Array.isArray(annotations) ? annotations : []) {
+        const quoted = formatSelectionQuote(note?.quote).slice(0, -2);
+        if (!quoted) continue;
+        const comment = String(note.comment || '').trim();
+        layout.push([quoted.length, comment.length]);
+        parts.push(quoted);
+        if (comment) parts.push(comment);
+    }
+    if (!layout.length) return { content: typed, layout };
+    if (typed.trim()) parts.push(typed.trim());
+    return { content: parts.join('\n\n').trim(), layout };
+}
+
+export function readSentAnnotations(content, layout) {
+    if (typeof content !== 'string' || !Array.isArray(layout) || !layout.length) return null;
+    let offset = 0;
+    const notes = [];
+    function readPart(length) {
+        if (offset && content.slice(offset, offset + 2) !== '\n\n') return null;
+        if (offset) offset += 2;
+        const part = content.slice(offset, offset + length);
+        offset += length;
+        return part.length === length ? part : null;
+    }
+    for (const entry of layout) {
+        if (!Array.isArray(entry) || entry.length !== 2) return null;
+        const [quoteLength, commentLength] = entry;
+        if (!Number.isSafeInteger(quoteLength) || quoteLength < 1 ||
+            !Number.isSafeInteger(commentLength) || commentLength < 0) return null;
+        const quoted = readPart(quoteLength);
+        if (!quoted || !quoted.split('\n').every(line => line === '>' || line.startsWith('> '))) return null;
+        const comment = commentLength ? readPart(commentLength) : '';
+        if (comment === null) return null;
+        notes.push({ quote: quoted.replace(/^> ?/gm, ''), comment });
+    }
+    if (offset < content.length && !content.startsWith('\n\n', offset)) return null;
+    return { notes, text: content.slice(offset + 2) };
 }
 
 // Finds `needle` in text split across nodes (the text nodes of a rendered

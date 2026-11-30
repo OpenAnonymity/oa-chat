@@ -22,6 +22,7 @@ import { renderMessageCharts, renderChartPlaceholder } from './chartSvg.js';
 import { installChartInteractions } from './chartInteractions.js';
 import { getMessageChartArtifact, getMessageCopyText } from '../domain/chartArtifacts.js';
 import { capSelectionMarkdown, selectionToMarkdown } from '../ui/selectionMarkdown.js';
+import { adjacentTurnRow, linkReplyAnnotations } from './sentAnnotations.js';
 import SelectionAnnotations from './selectionAnnotations.js';
 
 function closestElement(node) {
@@ -2215,6 +2216,10 @@ export default class ChatArea {
             this.initializeEditForm();
         }
         syncAllScrollFades(messagesContainer, '.reasoning-body[data-open="true"] > .reasoning-content');
+        for (const details of messagesContainer.querySelectorAll('.sent-annotations')) {
+            const reply = adjacentTurnRow(details.closest('[data-message-id]'), 'nextElementSibling');
+            if (reply) linkReplyAnnotations(reply);
+        }
         // After math has rendered, so quotes are found in their final text.
         this.annotations?.refresh();
     }
@@ -2237,6 +2242,7 @@ export default class ChatArea {
      */
     renderMessageMath(messageEl) {
         if (!messageEl) return;
+        linkReplyAnnotations(messageEl);
         if (messageEl.matches?.('.message-content')) renderMathContent(messageEl);
         messageEl.querySelectorAll?.('.message-content').forEach(el => renderMathContent(el));
     }
@@ -2270,6 +2276,7 @@ export default class ChatArea {
                 messageEl.replaceWith(newMessageEl);
                 // Re-run LaTeX on just this element
                 this.renderLatex(newMessageEl);
+                linkReplyAnnotations(newMessageEl);
                 // Re-setup listeners if needed (delegated listeners cover most)
             }
         }
@@ -3680,6 +3687,7 @@ export default class ChatArea {
             const actionsSettled = this.replaceAssistantActionsRow(messageEl, message);
 
             if (actionsSettled) {
+                linkReplyAnnotations(messageEl);
                 // Setup citation carousel if citations were added
                 if (message.citations && message.citations.length > 0) {
                     this.setupCitationCarouselScroll();
@@ -3713,6 +3721,7 @@ export default class ChatArea {
         if (newMessageEl) {
             messageEl.parentElement.replaceChild(newMessageEl, messageEl);
             renderMathContent(newMessageEl);
+            linkReplyAnnotations(newMessageEl);
             this.setupCitationCarouselScroll();
         }
 

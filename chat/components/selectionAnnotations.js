@@ -12,6 +12,7 @@
 // re-finds each quote by its text (nearest its old offset); a quote that is
 // gone keeps its chip entry but loses its highlight and number.
 
+import { annotationIcon } from './sentAnnotations.js';
 import { locateTextSpan } from '../domain/quickAsk.js';
 
 const HIGHLIGHT = 'oa-annotation';
@@ -20,7 +21,7 @@ const MARK_SIZE = 18;
 const MARK_GAP = 6;
 
 const SEND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" /></svg>';
-const NOTE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="15" height="15" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v10a1.5 1.5 0 0 1-1.5 1.5H9l-4 3.5V17a1 1 0 0 1-1-1z M8.5 9h7 M8.5 12.5h4.5" /></svg>';
+
 const REMOVE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" width="14" height="14" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18" /></svg>';
 
 function supportsHighlights() {
@@ -441,7 +442,7 @@ export default class SelectionAnnotations {
         chip.className = 'annotation-chip';
         chip.setAttribute('aria-controls', list.id);
         chip.setAttribute('aria-expanded', String(list.dataset.state === 'open'));
-        chip.innerHTML = NOTE_ICON;
+        chip.innerHTML = annotationIcon;
         const label = document.createElement('span');
         label.textContent = `${notes.length} annotation${notes.length === 1 ? '' : 's'}`;
         chip.appendChild(label);

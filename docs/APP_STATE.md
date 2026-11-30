@@ -5555,7 +5555,13 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   same draft moves the complete result into the textarea, with normal original
   and redacted previews. A failed or superseded scrub preserves the draft.
   A background send consumes only the annotation versions it captured.
-- Annotations are per conversation, in memory for the tab (lost on reload).
+- After sending, the user row shows a right-aligned, expandable annotation
+  count and the separate typed prompt, if any. Numbered links at the end of
+  the reply open and focus the matching quote and comment. The stored prompt
+  and provider payload still contain the full text. Only section lengths are
+  added to the user record for rendering. Earlier flattened messages and
+  drafts converted to plain text by Scrub render as ordinary prompts.
+- Unsent annotations are per conversation, in memory for the tab (lost on reload).
   After any `ChatArea.render` they are found again by text, nearest their old
   offset (`locateTextSpan`); a quote that is gone keeps its list entry and is
   still sent, without highlight or number. Parallel quotes re-anchor within

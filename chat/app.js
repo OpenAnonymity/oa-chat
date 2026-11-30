@@ -96,7 +96,7 @@ import {
 import {
     buildQuickAskMessages,
     buildQuickAskQuestion,
-    composeAnnotatedMessage,
+    buildAnnotatedMessage,
     normalizeQuickAskSelection
 } from './domain/quickAsk.js';
 import { normalizePendingPhase as normalizeStreamingPendingPhase } from './domain/streamingState.js';
@@ -8430,7 +8430,7 @@ class ChatApp {
         const annotations = options.rawContent === undefined && sessionId === this.state.currentSessionId
             ? (this.chatArea?.getComposerAnnotations?.() || { ids: [], annotations: [] })
             : { ids: [], annotations: [] };
-        const rawContent = composeAnnotatedMessage(annotations.annotations, composerText);
+        const { content: rawContent, layout: annotationLayout } = buildAnnotatedMessage(annotations.annotations, composerText);
         const files = [...(options.files || this.uploadedFiles)];
         if (!rawContent.trim() && !files.length) return;
         const submission = {
@@ -8442,6 +8442,7 @@ class ChatApp {
             rawContent,
             composerText,
             annotationIds: annotations.ids,
+            annotationLayout,
             files,
             searchEnabled: options.searchEnabled ?? this.searchEnabled,
             reasoningEnabled: options.reasoningEnabled ?? this.reasoningEnabled,
@@ -8621,6 +8622,7 @@ class ChatApp {
             const metadata = { model: submission.model || session.model, extra: {
                 reasoningEnabled: submission.reasoningEnabled, reasoningEffort: submission.reasoningEffort,
                 memoryMode: Boolean(submission.memoryFeatureEnabled && submission.memoryMode) } };
+            if (submission.annotationLayout?.length) metadata.extra.annotationLayout = submission.annotationLayout;
             if (hasFiles) {
                 // The files' bytes are saved with the message before decoding, so
                 // a reload or failed conversion keeps them retryable. Bytes, not
@@ -10159,6 +10161,7 @@ class ChatApp {
         const message = messages[messageIndex];
 
         // Update the message content and attachment set as one committed edit.
+        if (message.content !== newContent) delete message.annotationLayout;
         message.content = newContent;
         message.files = draftFiles.length > 0 ? draftFiles : null;
         delete message.pendingFileObjects;
@@ -11934,7 +11937,7 @@ class ChatApp {
             );
 
             // Enter and Space activate a focused control using its native click.
-            if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('button, a[href], [role="button"]')) return;
+            if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('button, summary, a[href], [role="button"]')) return;
 
             // Send message on Enter if no input is focused and there's unsent text.
             // Never from behind a dialog (Log in, Account, Welcome): the page
