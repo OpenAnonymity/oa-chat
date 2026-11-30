@@ -1,3 +1,11 @@
+## 2026-11-30 — Mistral Small 3.2 conversation titles (production candidate)
+
+Ticket and zkAPI chats use `mistralai/mistral-small-3.2-24b-instruct` for the
+first-message title. The prompt asks for distinguishing terms and the relationship
+in a question, in the user's language. The shared request retains its 24-token
+cap and omits reasoning. With ZDR on, eligible providers come from the live list.
+Without an eligible route the sidebar keeps the local first-message title.
+
 ## 2026-11-11 — Retry/Resend follows the selected model (candidate)
 
 Single-model Retry and Resend capture `session.model` at click time and pass
