@@ -338,6 +338,11 @@ const COMPONENT_APP_KEYS = new Set([
 export function createComponentAppFacade(app, allowedKeys = COMPONENT_APP_KEYS, options = {}) {
     const extras = {
         integration: options.integration || null,
+        composerAnnotations: {
+            snapshot: () => app.chatArea?.getComposerAnnotations?.(),
+            changedSince: snapshot => app.chatArea?.annotationsChangedSince?.(snapshot),
+            clear: (ids, sessionId) => app.chatArea?.clearComposerAnnotations?.(ids, sessionId)
+        },
         data: createComponentDataInterface(options),
         services: createComponentServicesInterface(options)
     };

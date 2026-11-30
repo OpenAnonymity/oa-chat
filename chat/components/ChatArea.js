@@ -21,6 +21,13 @@ import { getProviderIcon } from '../services/providerIcons.js';
 import { renderMessageCharts, renderChartPlaceholder } from './chartSvg.js';
 import { installChartInteractions } from './chartInteractions.js';
 import { getMessageChartArtifact, getMessageCopyText } from '../domain/chartArtifacts.js';
+import { capSelectionMarkdown, selectionToMarkdown } from '../ui/selectionMarkdown.js';
+import SelectionAnnotations from './selectionAnnotations.js';
+
+function closestElement(node) {
+    if (!node) return null;
+    return node.nodeType === 1 ? node : node.parentElement || null;
+}
 
 export default class ChatArea {
     /**
@@ -65,6 +72,8 @@ export default class ChatArea {
             popover: null,
             window: null,
             selectedText: '',
+            selectionSource: '',
+            selectionRange: null,
             question: '',
             messageId: '',
             activeKey: '',
@@ -447,6 +456,7 @@ export default class ChatArea {
         this.app.elements.chatArea?.addEventListener('scroll', () => {
             this.hideQuickAskPopover();
             this.syncQuickAskWindowToScroll();
+            this.annotations?.reposition();
         }, { passive: true });
     }
 
@@ -475,8 +485,13 @@ export default class ChatArea {
         }
         if (!rect) return null;
 
+        // Kept for "Add to chat", which turns it into Markdown only when
+        // pressed (not on every mouseup or Shift+Arrow).
+        const quoteRange = range.cloneRange();
         return {
             selectedText,
+            sourceText: selection.toString(),
+            quoteRange,
             messageId: messageEl.dataset.messageId || '',
             rect: {
                 top: rect.top,
@@ -490,6 +505,7 @@ export default class ChatArea {
     }
 
     maybeShowQuickAskPopover() {
+        if (this.annotations?.isBusy?.()) return;
         if (this.quickAsk.window &&
             !this.quickAsk.window.classList.contains('hidden') &&
             this.quickAsk.window.contains(document.activeElement)) return;
@@ -501,6 +517,8 @@ export default class ChatArea {
         }
 
         this.quickAsk.selectedText = selectionData.selectedText;
+        this.quickAsk.selectionSource = selectionData.sourceText;
+        this.quickAsk.selectionRange = selectionData.quoteRange;
         this.quickAsk.question = buildQuickAskQuestion(selectionData.selectedText);
         this.quickAsk.messageId = selectionData.messageId;
         this.quickAsk.selectionRect = selectionData.rect;
@@ -518,16 +536,24 @@ export default class ChatArea {
         const popover = document.createElement('div');
         popover.className = 'quick-ask-popover hidden';
         popover.setAttribute('aria-hidden', 'true');
+        popover.setAttribute('role', 'group');
+        popover.setAttribute('aria-label', 'Selection actions');
         popover.innerHTML = `
-            <button type="button" class="quick-ask-popover-btn">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" class="w-3.5 h-3.5">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.178-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M12 17.25h.008v.008H12v-.008Z" />
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" />
-                </svg>
-                <span>Ask</span>
-            </button>
+            <button type="button" class="quick-ask-popover-btn quick-ask-add-btn">Add to chat</button>
+            <span class="quick-ask-popover-divider" aria-hidden="true"></span>
+            <button type="button" class="quick-ask-popover-btn quick-ask-ask-btn">Ask</button>
         `;
-        popover.querySelector('.quick-ask-popover-btn')?.addEventListener('click', (e) => {
+        // Keep the page selection (and focus) through the press so Safari and
+        // iOS don't collapse it, hide the popover, and drop the click.
+        for (const type of ['pointerdown', 'mousedown']) {
+            popover.addEventListener(type, (e) => e.preventDefault());
+        }
+        popover.querySelector('.quick-ask-add-btn')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.addSelectionToChat();
+        });
+        popover.querySelector('.quick-ask-ask-btn')?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
             this.openQuickAskWindow();
@@ -537,9 +563,82 @@ export default class ChatArea {
         return popover;
     }
 
+    // Markdown for "Add to chat" without KaTeX's hidden duplicate or the
+    // code-block header that selection.toString() would include.
+    buildSelectionMarkdown(savedRange) {
+        if (!savedRange) return '';
+        try {
+            const range = savedRange.cloneRange();
+            // A range that starts or ends inside a formula takes the whole
+            // formula, so its TeX source (stored first, in hidden MathML) is
+            // included instead of a fragment of the rendered glyphs.
+            const formulaAt = node => {
+                const formula = closestElement(node)?.closest?.('.katex');
+                return formula?.parentElement?.closest?.('.katex-display') || formula;
+            };
+            const startFormula = formulaAt(range.startContainer);
+            const endFormula = formulaAt(range.endContainer);
+            if (startFormula) range.setStartBefore(startFormula);
+            if (endFormula) range.setEndAfter(endFormula);
+            const commonEl = closestElement(range.commonAncestorContainer);
+            const codeEl = commonEl?.closest?.('pre');
+            const language = (codeEl?.querySelector?.('code')?.className || '').match(/(?:^|\s)language-([\w+#.-]+)/)?.[1] || '';
+            // Numbered items keep their live numbers when only some are selected.
+            const rootList = commonEl && /^(OL|UL)$/.test(commonEl.tagName) ? commonEl.tagName : '';
+            const startItem = closestElement(range.startContainer)?.closest?.('li');
+            let firstItemNumber;
+            if (startItem?.parentElement?.tagName === 'OL') {
+                const list = startItem.parentElement;
+                firstItemNumber = (Number.parseInt(list.getAttribute('start'), 10) || 1)
+                    + Array.from(list.children).filter(child => child.tagName === 'LI').indexOf(startItem);
+            }
+            return selectionToMarkdown(range.cloneContents(), { inCode: Boolean(codeEl), language, rootList, firstItemNumber });
+        } catch {
+            return '';
+        }
+    }
+
+    // Turn the selection into an annotation: a comment field opens on it, and
+    // Enter keeps it as a quote for the next message (selectionAnnotations.js).
+    addSelectionToChat() {
+        const input = this.app.elements.messageInput;
+        if (!input || input.disabled || input.readOnly) return;
+        const range = this.quickAsk.selectionRange;
+        const quote = capSelectionMarkdown(
+            this.buildSelectionMarkdown(range) || this.quickAsk.selectionSource || this.quickAsk.selectedText
+        );
+        if (!range || !quote.trim()) return;
+        this.hideQuickAskPopover();
+        window.getSelection()?.removeAllRanges();
+        // Created on first use: some tests build ChatArea without the constructor.
+        (this.annotations ||= new SelectionAnnotations(this.app)).begin(range, quote);
+    }
+
+    getComposerAnnotations() {
+        return this.annotations?.forSend?.() || { ids: [], annotations: [] };
+    }
+
+    annotationsChangedSince(snapshot) {
+        const ids = snapshot?.ids || [];
+        const current = this.annotations?.notes() || [];
+        return ids.length !== current.length || current.some((note, index) => note.id !== ids[index]);
+    }
+
+    clearAllComposerAnnotations() {
+        this.annotations?.clearAll();
+    }
+
+    hasComposerAnnotations() {
+        return Boolean(this.annotations?.hasAny?.());
+    }
+
+    clearComposerAnnotations(ids, sessionId) {
+        this.annotations?.clear?.(ids, sessionId);
+    }
+
     positionQuickAskPopover(popover, rect) {
         const margin = 8;
-        const width = popover.offsetWidth || 76;
+        const width = popover.offsetWidth || 160;
         const height = popover.offsetHeight || 36;
         const centerX = rect.left + (rect.width / 2);
         const left = Math.min(
@@ -1855,6 +1954,7 @@ export default class ChatArea {
         const messagesContainer = this.app.elements.messagesContainer;
         const preserveQuickAskWindow = this.shouldPreserveQuickAskWindowForRender(sessionId);
         this.hideQuickAskPopover();
+        this.annotations?.beforeRender();
         if (!preserveQuickAskWindow) {
             this.closeQuickAskWindow({ abort: true, reset: true });
         }
@@ -1881,6 +1981,7 @@ export default class ChatArea {
                 messagesContainer.innerHTML = buildEmptyState();
             }
             this.attachDownloadHandler();
+            this.annotations?.refresh();
             return;
         }
 
@@ -1904,6 +2005,7 @@ export default class ChatArea {
                 messagesContainer.innerHTML = buildEmptyState();
             }
             this.attachDownloadHandler();
+            this.annotations?.refresh();
             return;
         }
 
@@ -2113,6 +2215,8 @@ export default class ChatArea {
             this.initializeEditForm();
         }
         syncAllScrollFades(messagesContainer, '.reasoning-body[data-open="true"] > .reasoning-content');
+        // After math has rendered, so quotes are found in their final text.
+        this.annotations?.refresh();
     }
 
     /**

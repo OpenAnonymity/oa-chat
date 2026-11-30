@@ -5526,6 +5526,71 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   Run `node test-faults/sidebar-unread.mjs` to exercise a background completion,
   hover, keyboard focus and opening the chat in Chromium with a local mock provider.
 
+## 2026-11-30: "Add to chat" annotations beside Ask on selected response text
+
+- The selection popover (`ChatArea.ensureQuickAskPopover`) is one text-only
+  toolbar, "Add to chat" | "Ask". Each half fills edge to edge on hover (no
+  inset; the pill's `overflow: hidden` rounds the outer corners) with a
+  full-height hairline divider. Ask is unchanged (`.quick-ask-ask-btn`).
+- "Add to chat" (`ChatArea.addSelectionToChat` → `components/selectionAnnotations.js`)
+  opens a 320px comment field where the pill was ("Add an optional comment…",
+  OA's 28px arrow-up send button, fully rounded so the button is concentric).
+  Enter or the button adds the annotation, with or without a comment; Esc or
+  a click elsewhere cancels. Nothing is sent yet.
+- An added annotation stays highlighted with the CSS Custom Highlight API
+  (`::highlight(oa-annotation)`, a soft tint of the text colour; the message
+  DOM is never edited) and gets a monochrome footnote number in the gutter
+  beside its first line (`.annotation-mark`, inside the card when the gutter
+  is too narrow). Clicking the number reopens the field to edit the comment.
+- The composer shows an "N annotations" chip (`.composer-annotations`, before
+  `#file-previews-container`); it opens a list of quotes and comments with a
+  remove button each. Send is enabled by annotations alone.
+- On a composer send, `ChatApp.sendMessage` builds the content with
+  `composeAnnotatedMessage` (`domain/quickAsk.js`): each quote as a Markdown
+  quote (`formatSelectionQuote`), its comment, then the typed text. Sends with
+  explicit content (retry, edit) carry none. The accepted send clears only the
+  annotations it carried (`submission.annotationIds`). The composer is still
+  cleared by comparing it with the typed text (`submission.composerText`).
+  Scrub includes every queued quote and comment. A successful scrub of the
+  same draft moves the complete result into the textarea, with normal original
+  and redacted previews. A failed or superseded scrub preserves the draft.
+  A background send consumes only the annotation versions it captured.
+- Annotations are per conversation, in memory for the tab (lost on reload).
+  After any `ChatArea.render` they are found again by text, nearest their old
+  offset (`locateTextSpan`); a quote that is gone keeps its list entry and is
+  still sent, without highlight or number. Parallel quotes re-anchor within
+  their original lane. Incremental updates to a streaming answer can temporarily
+  remove the visible highlight until the next full render.
+- The quote text comes from `chat/ui/selectionMarkdown.js` over a saved
+  `range.cloneRange()`, built only when Add to chat is pressed
+  (`ChatArea.buildSelectionMarkdown`), not `selection.toString()`. A range
+  starting or ending inside a formula is widened to the whole `.katex` so its
+  TeX annotation is included. Formulas become `$tex$` / `$$tex$$` once
+  (hidden MathML and visible HTML would otherwise both appear); code-block
+  headers are dropped; `<pre>` becomes a fenced block whose spaces and blank
+  lines are kept exactly, with a fence longer than any backtick run inside;
+  a selection inside one block is fenced, or inline backticks when one line.
+  Inline `code` keeps backticks; links become `[text](url)` (http/https only;
+  link chips use their `data-url`; spaces, parentheses and angle brackets in
+  the URL are percent-encoded, brackets in the label escaped); headings keep
+  `#`, blockquotes `> `, `<hr>` becomes `---`; tables become GFM tables with a
+  separator after the first row and `|` escaped in cells; lists keep `- ` /
+  `N. `, loose-list paragraphs stay on the marker line, nested lists indent 3
+  spaces. Numbered items keep their live numbers: `buildSelectionMarkdown`
+  passes `rootList` (selection inside one list, whose clone has bare `<li>`s)
+  and `firstItemNumber` (live number of the first selected item). Known
+  limits: code inside a list item becomes a top-level block; a selection
+  starting in a nested numbered item may misnumber the outer item; rendered
+  text that looks like Markdown is not escaped. A display formula is widened
+  to its `.katex-display` so it stays `$$…$$`. `formatSelectionQuote` keeps fenced
+  lines verbatim. Capped at 20,000 chars (an open fence is closed with the
+  same fence). Falls back to the plain selection text if nothing is built.
+- Focus rings come from the global keyboard-only rule; the new controls add
+  none of their own. Marks, field, list and chip are hidden in print.
+- Tests: `test/domain/quickAsk.test.js`, `test/ui/selectionMarkdown.test.js`,
+  `test/components/selectionAnnotations.test.js`, `test/components/chatInputFeatures.test.js`,
+  and the Chromium flow `node test-faults/selection-annotations.mjs`.
+
 ## 2026-09-21: Background response keeps its sidebar title glimmer
 
 - The existing title-generation glimmer now also lasts while an unselected chat
