@@ -467,10 +467,10 @@ describe('request layer', () => {
         assert.equal(acquired, 0, 'refuse before paid request access');
     });
 
-    test('default title uses the existing key and only eligible Nova Micro endpoints', async () => {
-        const model = 'amazon/nova-micro-v1';
+    test('default title uses the existing key and only eligible Mistral Small 3.2 endpoints', async () => {
+        const model = 'mistralai/mistral-small-3.2-24b-instruct';
         zeroDataRetention.configure({ fetchJson: async () => ({ data: [
-            { model_id: model, tag: 'amazon-bedrock', safety_retention: false },
+            { model_id: model, tag: 'deepinfra/fp8', safety_retention: false },
             { model_id: model, tag: 'other', safety_retention: true }
         ] }) });
         await zeroDataRetention.ensureCatalog({ force: true });
@@ -482,7 +482,7 @@ describe('request layer', () => {
         const { body, headers } = transport.calls[0];
         assert.equal(headers.Authorization, 'Bearer chat-key');
         assert.equal(body.model, model);
-        assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny', only: ['amazon-bedrock'] });
+        assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny', only: ['deepinfra/fp8'] });
         assert.equal('reasoning' in body, false);
         assert.equal(body.max_tokens, 24);
         assert.equal(body.temperature, 0.2);

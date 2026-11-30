@@ -42,7 +42,7 @@ import { hasWithheldReasoning, reasoningTextFromDetails } from './services/reaso
 import { paragraphBreakBefore } from './services/streamSegments.js';
 
 const OPENROUTER_BACKEND_ID = 'openrouter';
-const TITLE_SUMMARY_MODEL_ID = 'amazon/nova-micro-v1';
+const TITLE_SUMMARY_MODEL_ID = 'mistralai/mistral-small-3.2-24b-instruct';
 const TITLE_SUMMARY_MAX_INPUT_CHARS = 4000;
 
 // Wire shape for one chat-completion message. Assistant tool calls and
@@ -625,10 +625,11 @@ export class OpenRouterAPI {
                 {
                     role: 'system',
                     content: [
-                        'Generate a concise chat title from the user message.',
-                        'Return only the title.',
-                        'Use 3 to 7 words.',
-                        'No quotation marks, trailing punctuation, or prefixes like "Title:".'
+                        'Write a short sidebar title the user will recognize later.',
+                        'Name the specific thing they want to understand, change, or decide.',
+                        'For a question, keep the relationship or distinction being asked about. Do not answer it.',
+                        'Use the user’s language and keep distinctive names or terms. Skip filler such as "Discussion of".',
+                        'Return only the title, usually 3 to 7 words, without quotation marks or trailing punctuation.'
                     ].join(' ')
                 },
                 {

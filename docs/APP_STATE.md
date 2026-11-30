@@ -1,8 +1,10 @@
-## 2026-11-25 — Nova Micro titles (staging candidate)
+## 2026-11-30 — Mistral Small 3.2 conversation titles (staging candidate)
 
-Staging title generation uses `amazon/nova-micro-v1` for ticket and zkAPI chats.
-Both use the shared title request with the original 24-token cap and no reasoning parameter. With ZDR on, the live eligible-provider list governs the
-request. A missing route keeps the local first-message title.
+Ticket and zkAPI chats use `mistralai/mistral-small-3.2-24b-instruct` for the
+first-message title. The prompt asks for distinguishing terms and the relationship
+in a question, in the user's language. The shared request retains its 24-token
+cap and omits reasoning. With ZDR on, eligible providers come from the live list.
+Without an eligible route the sidebar keeps the local first-message title.
 
 ## 2026-11-11 — Retry/Resend follows the selected model (candidate)
 
