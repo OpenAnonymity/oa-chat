@@ -280,11 +280,8 @@ export default class SelectionAnnotations {
         this.paintHighlights();
         this.placeField();
         field.dataset.state = 'open';
-        requestAnimationFrame(() => {
-            if (this.editing !== editing) return;
-            this.fieldInput.focus({ preventScroll: true });
-            this.fieldInput.setSelectionRange(text.length, text.length);
-        });
+        this.fieldInput.focus({ preventScroll: true });
+        this.fieldInput.setSelectionRange(text.length, text.length);
     }
 
     closeField() {

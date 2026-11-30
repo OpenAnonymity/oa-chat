@@ -31,9 +31,15 @@ export function linkReplyAnnotations(row) {
                 // Editing or refreshing the prompt can replace the disclosure.
                 const target = document.getElementById(itemId);
                 const disclosure = target?.closest('details.sent-annotations');
-                if (disclosure) {
-                    disclosure.open = true;
+                if (!disclosure) return;
+                if (disclosure.open) {
                     target.focus();
+                } else {
+                    // The shared disclosure controller clears inert on toggle.
+                    disclosure.addEventListener('toggle', () => {
+                        if (disclosure.open) target.focus();
+                    }, { once: true });
+                    disclosure.open = true;
                 }
             });
             host.appendChild(link);

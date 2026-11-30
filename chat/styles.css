@@ -1463,7 +1463,7 @@ html.switching-theme *::after {
 }
 .sent-annotations > summary::-webkit-details-marker { display: none; }
 .sent-annotations > summary svg { color: hsl(var(--color-muted-foreground)); }
-.sent-annotations > ol {
+.sent-annotations ol {
     margin-top: 0.375rem;
     padding: 0.5rem 1rem 0.5rem 2rem;
     border: 1px solid hsl(var(--color-border));

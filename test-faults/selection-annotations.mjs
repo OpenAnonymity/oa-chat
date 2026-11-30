@@ -57,7 +57,8 @@ try {
         if (typed) assert.equal((await row.locator('.message-user').innerText()).trim(), typed);
         await page.getByRole('link', { name: 'Annotation 1', exact: true }).last().press('Enter');
         assert.equal(await details.getAttribute('open'), '');
-        assert.equal(await details.locator('li').evaluate(el => el === document.activeElement), true);
+        await page.waitForFunction(id => document.activeElement.id === id,
+            await details.locator('li').getAttribute('id'), { timeout: 3000 });
         assert.equal((await details.locator('blockquote').innerText()).trim(), quote);
         return details;
     }
