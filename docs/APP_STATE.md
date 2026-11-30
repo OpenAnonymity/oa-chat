@@ -5521,7 +5521,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   or devices, and lost on reload. Fields are lazy (`??=`) because tests build
   sidebars without the constructor.
 - Screen readers: the title input gets `aria-description="New response"`.
-- Tests: `test/components/sidebarResponseActivity.test.js`.
+- With reduced motion enabled, all unread-dot states change immediately.
+- Tests cover session lifecycle in `test/components/sidebarResponseActivity.test.js`.
+  Run `node test-faults/sidebar-unread.mjs` to exercise a background completion,
+  hover, keyboard focus and opening the chat in Chromium with a local mock provider.
 
 ## 2026-09-21: Background response keeps its sidebar title glimmer
 

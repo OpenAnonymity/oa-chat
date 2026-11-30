@@ -817,9 +817,8 @@ html.switching-theme *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .session-unread-dot,
-    .chat-session[data-unread="true"] .session-unread-dot {
-        transition: none;
+    .session-unread-dot {
+        transition: none !important;
     }
 }
 
