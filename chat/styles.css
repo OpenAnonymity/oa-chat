@@ -767,6 +767,61 @@ html.switching-theme *::after {
     height: 1.75rem;
 }
 
+/* Unread response: a dot centred where the row's ⋯ button appears (actions
+   sit 0.25rem in, the button is 1.75rem wide, so its centre is 1.125rem from
+   the edge). It gives way whenever the row actions show. */
+.session-unread-dot {
+    position: absolute;
+    top: 50%;
+    right: calc(1.125rem - 3px);
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: 50%;
+    background: hsl(var(--color-accent-primary));
+    opacity: 0;
+    transform: scale(0.4);
+    pointer-events: none;
+    transition: opacity 0.14s ease-in, transform 0.14s ease-in;
+}
+
+.chat-session[data-unread="true"] .session-unread-dot {
+    opacity: 1;
+    transform: none;
+    transition: opacity 0.2s ease-out, transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Title text (and its indicators) end ~7px before the dot. */
+.chat-session[data-unread="true"] .session-title-wrap {
+    padding-right: 1.25rem;
+}
+
+.chat-session[data-unread="true"][data-renaming] .session-title-wrap {
+    padding-right: 0;
+}
+
+.chat-session[data-unread="true"]:focus-within .session-unread-dot,
+.chat-session[data-unread="true"][data-menu-open] .session-unread-dot,
+.chat-session[data-unread="true"][data-renaming] .session-unread-dot {
+    opacity: 0;
+    transform: scale(0.4);
+    transition: opacity 0.1s ease-in, transform 0.1s ease-in;
+}
+
+@media (hover: hover) {
+    .chat-session[data-unread="true"]:hover .session-unread-dot {
+        opacity: 0;
+        transform: scale(0.4);
+        transition: opacity 0.1s ease-in, transform 0.1s ease-in;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .session-unread-dot {
+        transition: none !important;
+    }
+}
+
 .session-menu-separator {
     height: 1px;
     margin: 0.25rem 0.375rem;
