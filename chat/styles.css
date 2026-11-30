@@ -1255,7 +1255,7 @@ html.switching-theme *::after {
     border-radius: 0;
     color: hsl(var(--color-popover-foreground));
     font-size: 0.8125rem;
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1;
     white-space: nowrap;
     -webkit-tap-highlight-color: transparent;
