@@ -488,6 +488,17 @@ describe('request layer', () => {
         assert.equal(body.temperature, 0.2);
     });
 
+    test('an explicit Nova title keeps its non-reasoning request with ZDR off', async () => {
+        const transport = recordingTransport();
+        const api = new OpenRouterAPI({ networkTransport: transport });
+        await api.generateSessionTitle('Summarize this', 'chat-key', { modelId: 'amazon/nova-micro-v1' });
+        const { body } = transport.calls[0];
+        assert.equal(body.model, 'amazon/nova-micro-v1');
+        assert.equal(body.max_tokens, 24);
+        assert.equal('reasoning' in body, false);
+        assert.equal(body.provider, undefined);
+    });
+
     test('title generation is skipped, without acquiring access, when its model has no ZDR provider', async () => {
         await zeroDataRetention.setEnabled(true);
         let acquired = 0;

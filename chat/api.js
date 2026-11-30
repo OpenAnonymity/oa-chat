@@ -43,6 +43,7 @@ import { paragraphBreakBefore } from './services/streamSegments.js';
 
 const OPENROUTER_BACKEND_ID = 'openrouter';
 const TITLE_SUMMARY_MODEL_ID = 'mistralai/mistral-small-3.2-24b-instruct';
+const NON_REASONING_TITLE_MODELS = new Set(['mistralai/mistral-small-3.2-24b-instruct', 'amazon/nova-micro-v1']);
 const TITLE_SUMMARY_MAX_INPUT_CHARS = 4000;
 
 // Wire shape for one chat-completion message. Assistant tool calls and
@@ -639,7 +640,7 @@ export class OpenRouterAPI {
             ],
             temperature: 0.2,
             max_tokens: 24,
-            ...(titleModelId === TITLE_SUMMARY_MODEL_ID ? {} : { reasoning: { effort: 'minimal' } })
+            ...(NON_REASONING_TITLE_MODELS.has(titleModelId) ? {} : { reasoning: { effort: 'minimal' } })
         };
 
         try {
