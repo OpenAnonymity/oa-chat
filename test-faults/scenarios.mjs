@@ -191,7 +191,7 @@ async function openQuickAsk(page) {
     await page.mouse.down();
     await page.mouse.move(box.x + Math.min(box.width - 2, 160), box.y + box.height / 2, { steps: 10 });
     await page.mouse.up();
-    await page.locator('.quick-ask-popover-btn').click();
+    await page.locator('.quick-ask-popover').getByRole('button', { name: 'Ask', exact: true }).click();
     await page.locator('.quick-ask-window:not(.hidden)').waitFor();
 }
 
