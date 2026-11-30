@@ -5506,6 +5506,23 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
 - Regression coverage exercises 25 expressions per delimiter family and 25
   escaped dollars through the production Markdown processing method.
 
+## 2026-11-30: Unread dot for responses that finished in the background
+
+- When a chat's response finishes (success, failure or stop) while that chat is
+  not open, its sidebar row shows a 6px accent dot centred where the row's
+  ⋯ button appears (`.session-unread-dot`, `data-unread` on `.chat-session`).
+  The dot gives way to the star/⋯ actions on hover, focus, open menu and
+  rename. Opening the chat clears it; a new stream in that chat clears it too.
+- `Sidebar.recordResponseActivity` runs inside `updateSessionActivity`, which
+  `setSessionStreamingState` calls with the session id on every start/stop and
+  conversation switches call without one. Only a stream the sidebar saw start
+  and then end while unopened marks a row, so reloads and old chats never do.
+- Memory-only, per tab, like the glimmer: not persisted, not synced across tabs
+  or devices, and lost on reload. Fields are lazy (`??=`) because tests build
+  sidebars without the constructor.
+- Screen readers: the title input gets `aria-description="New response"`.
+- Tests: `test/components/sidebarResponseActivity.test.js`.
+
 ## 2026-09-21: Background response keeps its sidebar title glimmer
 
 - The existing title-generation glimmer now also lasts while an unselected chat

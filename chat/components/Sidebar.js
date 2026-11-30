@@ -262,28 +262,68 @@ export default class Sidebar {
     }
 
     getSessionTitleActivity(session) {
-        const responding = !this.deletingSessionIds.has(session.id)
-            && session.id !== this.app.state.currentSessionId
+        const notDeleting = !this.deletingSessionIds.has(session.id);
+        const notCurrent = session.id !== this.app.state.currentSessionId;
+        const responding = notDeleting && notCurrent
             && this.app.isSessionStreaming?.(session.id) === true;
+        // A response that finished while its chat was not open stays marked
+        // until the chat is opened. Memory-only, like the glimmer.
+        // Self-heal: any path that makes a chat current (share link, import,
+        // fork) counts as reading it, not only switchSession.
+        if (!notCurrent) this.unreadResponses().delete(session.id);
+        const unread = notDeleting && notCurrent && !responding
+            && this.unreadResponses().has(session.id);
         return {
             responding,
+            unread,
             generating: responding || Boolean(session.titleGenerationPending && session.titleSource === 'local')
         };
+    }
+
+    // Lazy: tests and the runtime-ownership harness build sidebars without
+    // the constructor.
+    unreadResponses() {
+        this.unreadResponseIds ??= new Set();
+        return this.unreadResponseIds;
+    }
+
+    // Called on every streaming start/stop (with the session id) and on every
+    // conversation switch (without one). Only a stream seen running and then
+    // ending while its chat is not open leaves a dot; opening clears it.
+    recordResponseActivity(sessionId) {
+        this.streamingSessionIds ??= new Set();
+        const unread = this.unreadResponses();
+        const currentId = this.app.state.currentSessionId;
+        if (currentId) unread.delete(currentId);
+        if (!sessionId) return;
+        if (this.app.isSessionStreaming?.(sessionId) === true) {
+            this.streamingSessionIds.add(sessionId);
+            unread.delete(sessionId);
+        } else if (this.streamingSessionIds.delete(sessionId)
+            && sessionId !== currentId
+            && !this.deletingSessionIds.has(sessionId)
+            && this.app.state.sessionsById?.has?.(sessionId) !== false) {
+            unread.add(sessionId);
+        }
     }
 
     // Patch the existing title nodes so completion cannot disrupt a rename,
     // reset a glimmer on another row, or rebuild a virtualized session list.
     updateSessionActivity(sessionId = null) {
+        this.recordResponseActivity(sessionId);
         const inputs = this.app.elements.sessionsList?.querySelectorAll('.session-title-input') || [];
         for (const input of inputs) {
             const id = input.dataset.sessionId;
             if (sessionId && id !== sessionId) continue;
             const session = this.app.state.sessionsById?.get(id);
             if (!session) continue;
-            const { generating, responding } = this.getSessionTitleActivity(session);
+            const { generating, responding, unread } = this.getSessionTitleActivity(session);
             input.classList.toggle('session-title-generating', generating);
-            if (responding) input.setAttribute('aria-description', 'Response in progress');
+            const description = responding ? 'Response in progress' : unread ? 'New response' : '';
+            if (description) input.setAttribute('aria-description', description);
             else input.removeAttribute('aria-description');
+            const row = input.closest?.('.chat-session');
+            if (row) row.dataset.unread = String(unread);
         }
     }
 
@@ -299,7 +339,7 @@ export default class Sidebar {
         if (session.title === 'New Chat') {
             titleClasses.push('italic', 'text-muted-foreground');
         }
-        const { generating, responding } = this.getSessionTitleActivity(session);
+        const { generating, responding, unread } = this.getSessionTitleActivity(session);
         if (generating) {
             titleClasses.push('session-title-generating');
         }
@@ -338,13 +378,14 @@ export default class Sidebar {
         }
 
         return `
-            <div class="group relative flex h-9 items-center rounded-lg ${isActive ? 'chat-session active' : 'hover-highlight'} transition-colors pl-3 pr-2 chat-session" data-session-id="${session.id}" data-deleting="${isDeleting}" aria-busy="${isDeleting}">
+            <div class="group relative flex h-9 items-center rounded-lg ${isActive ? 'chat-session active' : 'hover-highlight'} transition-colors pl-3 pr-2 chat-session" data-session-id="${session.id}" data-deleting="${isDeleting}" data-unread="${unread}" aria-busy="${isDeleting}">
                 <a class="flex flex-1 items-center justify-between h-full min-w-0 text-foreground hover:text-foreground cursor-pointer">
                     <div class="session-title-wrap flex min-w-0 flex-1 items-center">
-                        <input class="session-title-input w-full cursor-pointer truncate bg-transparent text-sm leading-5 focus:outline-none text-foreground ${titleClass}" placeholder="Untitled Chat" readonly ${responding ? 'aria-description="Response in progress"' : ''} data-session-id="${this.escapeHtmlAttribute(session.id)}" value="${this.escapeHtmlAttribute(session.title)}">
+                        <input class="session-title-input w-full cursor-pointer truncate bg-transparent text-sm leading-5 focus:outline-none text-foreground ${titleClass}" placeholder="Untitled Chat" readonly ${responding ? 'aria-description="Response in progress"' : unread ? 'aria-description="New response"' : ''} data-session-id="${this.escapeHtmlAttribute(session.id)}" value="${this.escapeHtmlAttribute(session.title)}">
                         ${indicatorHtml}
                     </div>
                 </a>
+                <span class="session-unread-dot" aria-hidden="true"></span>
                 <div class="session-row-actions">
                     <button class="session-star-btn${isStarred ? ' session-star-btn--starred' : ''} rounded-md" aria-label="${isStarred ? 'Unstar chat' : 'Star chat'}" title="${isStarred ? 'Unstar' : 'Star'}" aria-pressed="${isStarred ? 'true' : 'false'}" data-session-id="${this.escapeHtmlAttribute(session.id)}">
                         ${this.getStarIconSvg(isStarred)}
