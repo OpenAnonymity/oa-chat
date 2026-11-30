@@ -369,11 +369,13 @@ test('thinking is timed from when the stream opens, so a burst of reasoning befo
 });
 
 test('a stopped reply keeps its thinking time, so it reads "Thought for …" after a reload too', async t => {
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
     const restore = installBrowser();
     const { app, assistant } = streamHarness(async (...args) => {
         const [chunk, abortController, opened, reasoning] = [args[3], args[7], args[8], args[9]];
         await opened();
-        await new Promise(resolve => setTimeout(resolve, 20));
+        now += 20;
         await reasoning('Working it out.');
         await chunk('Partial');
         setTimeout(() => app.stopSessionStreaming('one'), 5);
@@ -381,7 +383,7 @@ test('a stopped reply keeps its thinking time, so it reads "Thought for …" aft
     });
     t.after(restore);
     await app.sendMessage();
-    assert.ok(assistant().at(-1).reasoningDuration >= 20);
+    assert.equal(assistant().at(-1).reasoningDuration, 20);
 });
 
 for (const withheld of [true, false]) {
