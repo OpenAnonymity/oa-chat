@@ -9626,8 +9626,6 @@ longer depends on `has-more-below`. Footer placement and spacing are unchanged.
 
 See [TICKET_TIER_ACCESS.md](TICKET_TIER_ACCESS.md). No picker/UI change. Fresh full-price keys on an uncovered upgrade; reuse equal/cheaper access and retained purchases, with cross-tab locking and verifier retirement. Activation is staging-only and requires the corresponding org/station policy rollout. Do not promote this staging source wholesale to production.
 
-See [TICKET_TIER_ACCESS.md](TICKET_TIER_ACCESS.md). No picker/UI change. Fresh full-price keys on an uncovered upgrade; reuse equal/cheaper access and retained purchases, with cross-tab locking and verifier retirement. Activation requires the corresponding org/station policy rollout. This production-based candidate excludes the staging request-timing experiment.
-
 ### Local PDF text for chat attachments
 
 The web client keeps the original PDF and, for new uploads, its readable text in the same local message. Ordinary questions send the page-labelled text. A question referring to figures, tables, layout or other visual details sends the original through the existing PDF route. Quick Ask uses its selected passage for that decision. Routing uses the user's wording before attachment text or Memory is appended.
