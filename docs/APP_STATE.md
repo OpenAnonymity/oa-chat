@@ -9633,3 +9633,5 @@ The web client keeps the original PDF and, for new uploads, its readable text in
 PDF.js runs on-device. An unreadable or sparsely labelled page, an image-dominant page, invisible OCR text, or an extraction limit falls back to the whole original. Text still counts toward the model's context limit. Older messages derive text when used, with a small per-session in-memory cache. Shares carry the original and recipients derive their own text. The attachment preview always uses the saved original.
 
 The self-hosted Mozilla PDF.js legacy browser and worker modules in `chat/vendor/pdfjs-6.5.438/` come from the Apache-2.0 `pdfjs-dist@6.5.438` npm distribution. The shipped license is alongside them. The browser regression fixture is `test-browser/pdf-attachments.html`.
+
+Sending a PDF shows a temporary prompt bubble while PDF.js prepares the pages for the input-size check. The browser gives the saved message the same ID after preflight succeeds. Stopping or failing preflight removes the temporary bubble and leaves the draft and attachments available. The browser regression is `test-faults/pdf-send-preview.mjs`.

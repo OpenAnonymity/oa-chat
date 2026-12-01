@@ -2007,6 +2007,7 @@ export default class ChatArea {
             }
             this.attachDownloadHandler();
             this.annotations?.refresh();
+            await this.app.showPendingPdfPrompt?.(session.id);
             return;
         }
 
@@ -2222,6 +2223,7 @@ export default class ChatArea {
         }
         // After math has rendered, so quotes are found in their final text.
         this.annotations?.refresh();
+        await this.app.showPendingPdfPrompt?.(session.id);
     }
 
     /**

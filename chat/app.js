@@ -1961,7 +1961,7 @@ class ChatApp {
      * paused so long responses do not pull the viewport downward.
      * @param {string} messageId
      */
-    startPromptSlideUpEffect(messageId) {
+    startPromptSlideUpEffect(messageId, { persist = true } = {}) {
         const sessionId = this.state.currentSessionId;
         if (!sessionId || !messageId) return;
 
@@ -1971,7 +1971,7 @@ class ChatApp {
         if (this.activePromptScroll && this.activePromptScroll.sessionId !== sessionId) {
             this.clearPromptSlideUpEffect();
         }
-        this.setPromptSlideUpAnchor(sessionId, messageId);
+        if (persist) this.setPromptSlideUpAnchor(sessionId, messageId);
         this.activePromptScroll = {
             sessionId,
             messageId,
@@ -6209,7 +6209,7 @@ class ChatApp {
             : {};
 
         const message = {
-            id: this.generateId(),
+            id: metadata.id ?? this.generateId(),
             sessionId: session.id,
             role,
             content,
@@ -8489,6 +8489,28 @@ class ChatApp {
                 this.sendSubmissionsInFlight.delete(submissionKey);
             }
             this.updateInputState();
+            // A rejected or stopped preflight leaves the editable draft intact.
+            // Repaint from storage only if this chat still displays its preview.
+            if (submission.pdfPreview && this.isViewingSession(submission.sessionId) &&
+                this.elements.messagesContainer.querySelector(`[data-message-id="${submission.pdfPreview.id}"][inert]`)) {
+                if (this.activePromptScroll?.messageId === submission.pdfPreview.id) this.detachPromptSlideUpEffect();
+                await this.renderMessages();
+            }
+        }
+    }
+
+    async showPendingPdfPrompt(sessionId) {
+        const pending = this.getPendingSend(sessionId);
+        const preview = pending?.pdfPreview;
+        if (!preview || pending.accepted || pending.controller.signal.aborted ||
+            !this.chatArea || !this.isViewingSession(sessionId)) return;
+        const selector = `[data-message-id="${preview.id}"]`;
+        if (this.elements.messagesContainer.querySelector(selector)) return;
+        await this.chatArea.appendMessage(preview);
+        const row = this.elements.messagesContainer.querySelector(selector);
+        if (row && this.isViewingSession(sessionId)) {
+            row.inert = true;
+            this.startPromptSlideUpEffect(preview.id, { persist: false });
         }
     }
 
@@ -8587,6 +8609,15 @@ class ChatApp {
         const streamingState = this.getSessionStreamingState(session.id);
         if (streamingState.isStreaming) return;
 
+        // Echo a PDF draft before page extraction. Reuse its row id on commit
+        // so the normal renderer replaces the preview with the saved message.
+        const fileDescriptors = submission.files.map(({ name, type, size }) => ({ name, type, size }));
+        if (submission.files.some(isPdfAttachment)) {
+            submission.pdfPreview = { id: this.generateId(), sessionId: session.id, role: 'user', content,
+                files: fileDescriptors, annotationLayout: submission.annotationLayout };
+            await this.showPendingPdfPrompt(session.id);
+        }
+
         await this.validateCapturedInput(session, submission, content);
         this.throwIfAborted(submission.controller.signal);
 
@@ -8634,12 +8665,13 @@ class ChatApp {
             const metadata = { model: submission.model || session.model, extra: {
                 reasoningEnabled: submission.reasoningEnabled, reasoningEffort: submission.reasoningEffort,
                 memoryMode: Boolean(submission.memoryFeatureEnabled && submission.memoryMode) } };
+            if (submission.pdfPreview) metadata.id = submission.pdfPreview.id;
             if (submission.annotationLayout?.length) metadata.extra.annotationLayout = submission.annotationLayout;
             if (hasFiles) {
                 // The files' bytes are saved with the message before decoding, so
                 // a reload or failed conversion keeps them retryable. Bytes, not
                 // File objects: iPhone Safari can refuse to store a picked File.
-                metadata.files = currentFiles.map(file => ({ name: file.name, type: file.type, size: file.size }));
+                metadata.files = fileDescriptors;
                 metadata.extra.pendingFileObjects = await toStorableFiles(currentFiles);
             }
             if (searchEnabled) {
@@ -8684,13 +8716,18 @@ class ChatApp {
                 });
             }
 
+            // Position the saved prompt before attachment conversion can wait
+            // on PDF.js. A visible preview already started the same movement.
+            if (userMessage?.id && this.isViewingSession(session.id)) {
+                if (submission.pdfPreview && this.activePromptScroll?.messageId === userMessage.id) {
+                    this.setPromptSlideUpAnchor(session.id, userMessage.id);
+                } else {
+                    this.startPromptSlideUpEffect(userMessage.id);
+                }
+            }
+
             if (hasFiles) await this.ensureMessageFileMetadata(userMessage, currentFiles);
             this.throwIfAborted(abortController.signal);
-
-            // Auto-scroll remains paused while the response streams.
-            if (userMessage && userMessage.id && this.isViewingSession(session.id)) {
-                this.startPromptSlideUpEffect(userMessage.id);
-            }
 
             if (submission.memoryFeatureEnabled && submission.memoryMode && content && userMessage) {
                 const memoryMessages = await chatDB.getSessionMessages(session.id);

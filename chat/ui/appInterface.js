@@ -264,6 +264,7 @@ const COMPONENT_APP_KEYS = new Set([
     'handleMemoryApprovalDecision',
     'handleEditFileUpload',
     'getPendingSend',
+    'showPendingPdfPrompt',
     'hasActiveSessionListCriteria',
     'hasTicketManagementAction',
     'inlineQuickAsk',
