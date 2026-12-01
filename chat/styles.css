@@ -1342,7 +1342,7 @@ html.switching-theme *::after {
     background: transparent;
     color: hsl(var(--color-popover-foreground));
     font-size: 0.875rem;
-    font-weight: 500;
+    font-weight: 400;
 }
 
 .annotation-field-input::placeholder {
