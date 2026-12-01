@@ -1977,6 +1977,10 @@ export default class ChatArea {
         const hasEmptyState = messagesContainer.querySelector('.welcome-landing') !== null;
 
         if (!session) {
+            if (this.app.getPendingSend?.(null)?.pdfPreview) {
+                await this.app.showPendingPdfPrompt?.(null);
+                return;
+            }
             if (this.app.restoringInitialConversation) return;
             if (!hasEmptyState) {
                 messagesContainer.innerHTML = buildEmptyState();
@@ -2001,6 +2005,8 @@ export default class ChatArea {
         this.app.updateCouncilLayoutMode?.(session, messages);
 
         if (messages.length === 0) {
+            const preview = this.app.getPendingSend?.(session.id)?.pdfPreview;
+            if (preview && messagesContainer.querySelector(`[data-message-id="${preview.id}"]`)) return;
             if (!hasEmptyState) {
                 this.app.detachStalePromptSlideUpEffect?.();
                 messagesContainer.innerHTML = buildEmptyState();
@@ -3458,11 +3464,11 @@ export default class ChatArea {
      * If the message already exists in DOM (e.g., from streamingPending placeholder), replaces it.
      * @param {Object} message - The message object to append
      */
-    async appendMessage(message) {
+    async appendMessage(message, { pendingPdf = false } = {}) {
         const messagesContainer = this.app.elements.messagesContainer;
         const session = this.app.getCurrentSession();
 
-        if (!session) return;
+        if (!session && !pendingPdf) return;
 
         // Check if we need to clear the empty state
         const emptyState = messagesContainer.querySelector('.text-center.text-muted-foreground');
@@ -3477,7 +3483,7 @@ export default class ChatArea {
             formatTime: this.app.formatTime.bind(this.app)
         };
 
-        const messageHtml = buildMessageHTML(message, helpers, this.app.state.models, session.model);
+        const messageHtml = buildMessageHTML(message, helpers, this.app.state.models, session?.model ?? message.model);
 
         // Check if message already exists in DOM (e.g., from streamingPending placeholder)
         const existingMessageEl = messagesContainer.querySelector(`[data-message-id="${message.id}"]`);

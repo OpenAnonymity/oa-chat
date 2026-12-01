@@ -1873,6 +1873,22 @@ describe('production ChatApp runtime ownership', () => {
         assert.deepEqual(revoked, []);
     });
 
+    test('a rejected PDF restores its own draft while switching back to that chat', () => {
+        const app = appHarness();
+        const pdf = new File(['fixture'], 'report.pdf', { type: 'application/pdf' });
+        app.sessionSwitchInFlight = { targetSessionId: 'one' };
+        app.elements.messageInput.value = 'Still displaying chat two';
+        app.sessionChatbarStates = new Map([['one', { text: 'Next question', uploadedFiles: [pdf], fileUndoStack: [1] }]]);
+        app.restorePendingPdfDraft({ sessionId: 'one', pdfDraft: {
+            text: 'First question', uploadedFiles: [pdf], fileUndoStack: [1], scrubberPending: null
+        } });
+        const restored = app.sessionChatbarStates.get('one');
+        assert.equal(restored.text, 'First question\n\nNext question');
+        assert.deepEqual(restored.uploadedFiles, [pdf, pdf]);
+        assert.deepEqual(restored.fileUndoStack, [1, 1]);
+        assert.equal(app.elements.messageInput.value, 'Still displaying chat two');
+    });
+
     test('an image Send saves the picked file as bytes, never as a File object', async () => {
         const app = appHarness();
         const photo = new File([new Uint8Array([1, 2, 3])], 'IMG_4917.jpeg', { type: 'image/jpeg' });

@@ -8460,6 +8460,17 @@ class ChatApp {
         };
         this.sendSubmissionsInFlight.set(submissionKey, submission);
         try {
+            if (files.some(isPdfAttachment) && this.chatArea && this.isViewingSession(sessionId)) {
+                submission.pdfPreview = { id: this.generateId(), role: 'user', model: submission.model,
+                    content: rawContent.trim(), annotationLayout, files: files.map(({ name, type, size }) => ({ name, type, size })) };
+                if (submission.consumeComposer && options.rawContent === undefined && options.files === undefined) {
+                    submission.pdfDraft = this.buildCurrentChatbarState();
+                    this.applyChatbarState(null);
+                    dismissSubmittedPhoneKeyboard(this.elements.messageInput);
+                    this.resetMessageInputLayout({ resetScroll: true });
+                }
+                await this.showPendingPdfPrompt(sessionId);
+            }
             // A restored off preference needs no asynchronous preflight. Keep
             // send/Stop ownership synchronous until captured work starts.
             if (!zeroDataRetention.isReady() || zeroDataRetention.isEnabled()) {
@@ -8488,8 +8499,9 @@ class ChatApp {
             if (this.sendSubmissionsInFlight.get(submissionKey) === submission) {
                 this.sendSubmissionsInFlight.delete(submissionKey);
             }
+            if (submission.pdfDraft && !submission.accepted) this.restorePendingPdfDraft(submission);
             this.updateInputState();
-            // A rejected or stopped preflight leaves the editable draft intact.
+            // A rejected or stopped preflight removes its temporary transcript row.
             // Repaint from storage only if this chat still displays its preview.
             if (submission.pdfPreview && this.isViewingSession(submission.sessionId) &&
                 this.elements.messagesContainer.querySelector(`[data-message-id="${submission.pdfPreview.id}"][inert]`)) {
@@ -8499,6 +8511,24 @@ class ChatApp {
         }
     }
 
+    restorePendingPdfDraft(submission) {
+        const { sessionId, generation, pdfDraft } = submission;
+        if (this.isDeletingAllChats || this.historyDeletionInProgress || this.isSessionDeleted(sessionId)) return;
+        // A switch selects its target before loading that chat's composer.
+        const loadingComposer = this.sessionSwitchInFlight?.targetSessionId === sessionId && Boolean(sessionId);
+        const visible = !loadingComposer && this.isViewingSession(sessionId)
+            && (sessionId != null || generation === this.sessionNavigationGeneration);
+        if (!visible && (!sessionId || !this.state.sessionsById.has(sessionId))) return;
+        const current = visible ? this.buildCurrentChatbarState() : this.sessionChatbarStates.get(sessionId);
+        const restored = { ...pdfDraft,
+            text: [pdfDraft.text, current?.text].filter(Boolean).join('\n\n'),
+            uploadedFiles: [...pdfDraft.uploadedFiles, ...(current?.uploadedFiles || [])],
+            fileUndoStack: [...pdfDraft.fileUndoStack, ...(current?.fileUndoStack || [])],
+            scrubberPending: current?.text ? current.scrubberPending : pdfDraft.scrubberPending };
+        if (visible) this.applyChatbarState(restored);
+        else this.sessionChatbarStates.set(sessionId, restored);
+    }
+
     async showPendingPdfPrompt(sessionId) {
         const pending = this.getPendingSend(sessionId);
         const preview = pending?.pdfPreview;
@@ -8506,7 +8536,7 @@ class ChatApp {
             !this.chatArea || !this.isViewingSession(sessionId)) return;
         const selector = `[data-message-id="${preview.id}"]`;
         if (this.elements.messagesContainer.querySelector(selector)) return;
-        await this.chatArea.appendMessage(preview);
+        await this.chatArea.appendMessage(preview, { pendingPdf: true });
         const row = this.elements.messagesContainer.querySelector(selector);
         if (row && this.isViewingSession(sessionId)) {
             row.inert = true;
@@ -8609,15 +8639,6 @@ class ChatApp {
         const streamingState = this.getSessionStreamingState(session.id);
         if (streamingState.isStreaming) return;
 
-        // Echo a PDF draft before page extraction. Reuse its row id on commit
-        // so the normal renderer replaces the preview with the saved message.
-        const fileDescriptors = submission.files.map(({ name, type, size }) => ({ name, type, size }));
-        if (submission.files.some(isPdfAttachment)) {
-            submission.pdfPreview = { id: this.generateId(), sessionId: session.id, role: 'user', content,
-                files: fileDescriptors, annotationLayout: submission.annotationLayout };
-            await this.showPendingPdfPrompt(session.id);
-        }
-
         await this.validateCapturedInput(session, submission, content);
         this.throwIfAborted(submission.controller.signal);
 
@@ -8671,7 +8692,7 @@ class ChatApp {
                 // The files' bytes are saved with the message before decoding, so
                 // a reload or failed conversion keeps them retryable. Bytes, not
                 // File objects: iPhone Safari can refuse to store a picked File.
-                metadata.files = fileDescriptors;
+                metadata.files = submission.pdfPreview?.files ?? currentFiles.map(({ name, type, size }) => ({ name, type, size }));
                 metadata.extra.pendingFileObjects = await toStorableFiles(currentFiles);
             }
             if (searchEnabled) {
@@ -8694,7 +8715,7 @@ class ChatApp {
                 if (submission.consumeComposer && submission.annotationIds?.length) {
                     this.chatArea?.clearComposerAnnotations?.(submission.annotationIds, session.id);
                 }
-                if (submission.consumeComposer && this.isViewingSession(session.id)) {
+                if (submission.consumeComposer && !submission.pdfDraft && this.isViewingSession(session.id)) {
                     if (this.elements.messageInput.value === (submission.composerText ?? rawContent)) {
                         this.elements.messageInput.value = '';
                         dismissSubmittedPhoneKeyboard(this.elements.messageInput);
@@ -8727,6 +8748,10 @@ class ChatApp {
             }
 
             if (hasFiles) await this.ensureMessageFileMetadata(userMessage, currentFiles);
+            if (submission.pdfPreview) {
+                submission.pdfPrepared = true;
+                if (this.isViewingSession(session.id)) this.updateInputState();
+            }
             this.throwIfAborted(abortController.signal);
 
             if (submission.memoryFeatureEnabled && submission.memoryMode && content && userMessage) {
@@ -12385,7 +12410,9 @@ class ChatApp {
             // Change button style to indicate stop
             this.elements.sendBtn.classList.add('bg-destructive', 'hover:bg-destructive/90', 'text-destructive-foreground');
             this.elements.sendBtn.classList.remove('bg-primary', 'hover:bg-primary/90', 'text-primary-foreground');
-            this.elements.messageInput.placeholder = "Waiting for response...";
+            const pendingSend = this.getPendingSend(sessionId);
+            this.elements.messageInput.placeholder = pendingSend?.pdfPreview && !pendingSend.pdfPrepared
+                ? 'Preparing PDF…' : 'Waiting for response...';
         } else {
             // Restore send icon
             renderSendVisual('idle', `
