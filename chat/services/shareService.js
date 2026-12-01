@@ -1,3 +1,4 @@
+import { withoutPdfTextCache } from '../domain/pdfContent.js';
 /**
  * Share Service - Business logic and API for sharing chat sessions
  * Handles payload construction, encryption/decryption, and API communication
@@ -416,6 +417,7 @@ export function createSessionFromPayload(payload, shareId, ciphertext, generateI
 export function createMessagesFromPayload(payloadMessages, sessionId, generateId) {
     return payloadMessages.map(m => normalizeMessageChartArtifacts({
         ...m,
+        ...(m.files && { files: withoutPdfTextCache(m.files) }),
         id: generateId(),
         sessionId
     }));

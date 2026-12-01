@@ -1,3 +1,5 @@
+import { isPdfAttachment, needsOriginalPdf } from './domain/pdfContent.js';
+import { extractPdfText, prepareLegacyPdfText } from './services/pdfText.js';
 import { ticketTierPolicyEnabled, findTierAccess, mergeTicketAccessHistory } from './services/inference/ticketTierAccess.js';
 import { startRequestTiming, requestTiming, finishRequestTiming, timingTextVisible, hasRequestTiming } from './services/stagingRequestTiming.js';
 import { STILL_WORKING_DELAY_MS } from './services/streamSegments.js';
@@ -7385,12 +7387,13 @@ class ChatApp {
      * @param {string} currentModelId - The model ID for the current request
      * @returns {Array} Processed messages with multimodal content
      */
-    processMessagesWithFiles(messages, currentModelId, sessionId = this.state?.currentSessionId) {
+    processMessagesWithFiles(messages, currentModelId, sessionId = this.state?.currentSessionId, pdfQuestion) {
         const apiOverrideContent = this.getMemoryApiOverrideContent(sessionId);
         const session = this.state?.sessionsById?.get(sessionId);
         const model = (this.getModelsForSession(session) || []).find(entry => entry.id === currentModelId);
         return processMessagesForApi(messages, currentModelId, {
             apiOverrideContent,
+            pdfQuestion,
             supportsClientTools: modelSupportsClientTools(model),
             onTextFileDecodeError: (error, file) => {
                 console.error('Failed to decode text file:', file.name, error);
@@ -7762,7 +7765,7 @@ class ChatApp {
                 // Get AI response from inference backend with streaming
                 const messages = await chatDB.getSessionMessages(session.id);
                 const filteredMessages = messages.filter(msg => !msg.isLocalOnly);
-                const sanitizedMessages = this.sanitizeMessagesForApi(filteredMessages);
+                const sanitizedMessages = this.sanitizeMessagesForApi(await prepareLegacyPdfText(filteredMessages, session, { signal: abortController.signal }));
                 const hasScrubberContext = this.hasScrubberContext(filteredMessages);
                 let scrubberOriginalPrompt = null;
                 let scrubberRedactedPrompt = null;
@@ -8492,7 +8495,16 @@ class ChatApp {
     async validateCapturedInput(session, submission, content) {
         const history = await chatDB.getSessionMessages(session.id);
         const model = this.getModelsForSession(session).find(entry => entry.name === submission.model || entry.id === submission.model) || {};
-        validateConversationInput([...history.filter(message => !message.isLocalOnly), { role: 'user', content }], model, submission.files, model.id || submission.model);
+        const messages = [...history.filter(message => !message.isLocalOnly), { role: 'user', content }];
+        const original = needsOriginalPdf(messages);
+        const prepared = await prepareLegacyPdfText(messages, session, { signal: submission.controller.signal });
+        const files = [];
+        for (const file of submission.files) {
+            const pdfText = !original && isPdfAttachment(file) ? await extractPdfText(file, submission.controller.signal) : null;
+            if (pdfText) (prepared.at(-1).files ||= []).push({ name: file.name, detectedType: 'pdf', pdfText });
+            else files.push(file);
+        }
+        validateConversationInput(prepared, model, files, model.id || submission.model);
     }
 
     async sendCapturedMessage(submission) {
@@ -8851,7 +8863,7 @@ class ChatApp {
                 // Get AI response from inference backend with streaming
                 const messages = await chatDB.getSessionMessages(session.id);
                 const filteredMessages = messages.filter(msg => !msg.isLocalOnly);
-                const sanitizedMessages = this.sanitizeMessagesForApi(filteredMessages);
+                const sanitizedMessages = this.sanitizeMessagesForApi(await prepareLegacyPdfText(filteredMessages, session, { signal: abortController.signal }));
                 const hasScrubberContext = this.hasScrubberContext(filteredMessages);
                 const scrubberMetadata = this.createAssistantScrubberMetadata({
                     originalPrompt: scrubberOriginalPrompt,
@@ -9673,8 +9685,8 @@ class ChatApp {
         const messages = await chatDB.getSessionMessages(session.id);
         const filteredMessages = messages.filter(msg => !msg.isLocalOnly);
         const conversationMessages = this.getQuickAskConversationMessages(filteredMessages, quickAskModel);
-        const sanitizedMessages = this.sanitizeMessagesForApi(conversationMessages);
-        const processedMessages = this.processMessagesWithFiles(sanitizedMessages, modelId, session.id);
+        const sanitizedMessages = this.sanitizeMessagesForApi(await prepareLegacyPdfText(conversationMessages, session, { question, signal: abortController.signal }));
+        const processedMessages = this.processMessagesWithFiles(sanitizedMessages, modelId, session.id, question);
         const quickAskMessages = buildQuickAskMessages(processedMessages, selectedText);
         if (this.getSessionStreamingState(session.id).isStreaming) {
             throw new Error('Quick ask is unavailable while this chat is streaming.');
@@ -9966,6 +9978,7 @@ class ChatApp {
                 dataUrl,
                 detectedType
             };
+            if (detectedType === 'pdf') metadata.pdfText = await extractPdfText(file);
             if (detectedType === 'docx') {
                 metadata.extractedText = await extractDocxText(file);
             }

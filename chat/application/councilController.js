@@ -1,3 +1,4 @@
+import { prepareLegacyPdfText } from '../services/pdfText.js';
 import { ticketTierPolicyEnabled, accessCoversModel, mergeTicketAccessHistory } from '../services/inference/ticketTierAccess.js';
 import { applyChartToolResult, getMessageChartArtifact, getMessageCopyText, normalizeChartArtifacts } from '../domain/chartArtifacts.js';
 import { requestTiming, timingTextVisible, startRequestTiming, finishRequestTiming } from '../services/stagingRequestTiming.js';
@@ -1559,7 +1560,8 @@ export default class CouncilController {
         hasRetriedAfterCredit = false,
         streamTarget = null
     }) {
-        const processedMessages = this.app.processMessagesWithFiles(sanitizedMessages, entry.id, session.id);
+        const prepared = await prepareLegacyPdfText(sanitizedMessages, session, { signal: abortController?.signal });
+        const processedMessages = this.app.processMessagesWithFiles(prepared, entry.id, session.id);
         return this.sendLaneMessagesCompletion({
             session,
             entry,

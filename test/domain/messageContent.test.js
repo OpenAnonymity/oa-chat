@@ -128,3 +128,16 @@ test('isImageModel follows existing image substring policy', () => {
     assert.equal(isImageModel('openai/image-model'), true);
     assert.equal(isImageModel('openai/gpt-5.2-chat'), false);
 });
+
+test('PDF projection follows the current question, including inline questions, independently of memory', () => {
+    const pdf = { name: 'chart.pdf', detectedType: 'pdf', dataUrl: 'data:application/pdf;base64,eA==', pdfText: 'A document mentions graphs.' };
+    const first = { role: 'user', content: 'Read this.', files: [pdf] };
+    const send = (content, options) => processMessagesForApi([first, { role: 'user', content }], 'model', options)[0].content;
+    assert.match(send('Summarize in a table.', { apiOverrideContent: 'chart' }), /A document mentions graphs/);
+    assert.equal(send('What is the value in Table 2?')[1].file.file_data, pdf.dataUrl);
+    assert.equal(send('How are the columns arranged?')[1].file.file_data, pdf.dataUrl);
+    assert.equal(send('Read this.', { pdfQuestion: 'Explain figure 3.' })[1].file.file_data, pdf.dataUrl);
+    assert.match(send('What is the conclusion?'), /End of file/);
+    const history = [first, { role: 'user', content: 'Explain the graph' }, { role: 'user', content: 'Why?' }];
+    assert.equal(processMessagesForApi(history, 'model')[0].content[1].file.file_data, pdf.dataUrl);
+});

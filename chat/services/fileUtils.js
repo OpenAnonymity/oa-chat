@@ -1,3 +1,5 @@
+import { isPdfAttachment, pdfDocumentText } from '../domain/pdfContent.js';
+import { extractPdfText } from './pdfText.js';
 // File utility functions for multimodal content handling
 
 // File size limits (in bytes) - Unified 10MB limit
@@ -5,7 +7,6 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB for all files
 
 // Supported file types
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
-const SUPPORTED_PDF_TYPES = ['application/pdf'];
 const SUPPORTED_DOCX_TYPES = ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
 const SUPPORTED_AUDIO_TYPES = ['audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/ogg', 'audio/webm'];
 const DOCX_EXTENSION_RE = /\.docx$/i;
@@ -85,7 +86,7 @@ async function isTextFile(file) {
 
 export async function getFileType(file) {
     if (SUPPORTED_IMAGE_TYPES.includes(file.type)) return 'image';
-    if (SUPPORTED_PDF_TYPES.includes(file.type)) return 'pdf';
+    if (isPdfAttachment(file)) return 'pdf';
     if (SUPPORTED_DOCX_TYPES.includes(file.type) || DOCX_EXTENSION_RE.test(file.name || '')) return 'docx';
     if (SUPPORTED_AUDIO_TYPES.includes(file.type)) return 'audio';
 
@@ -427,7 +428,7 @@ async function fileToTextContent(file, fileType) {
     return await file.text();
 }
 
-export async function fileToMultimodalContent(file) {
+export async function fileToMultimodalContent(file, { originalPdf = false } = {}) {
     const validation = await validateFile(file);
 
     if (!validation.valid) {
@@ -442,6 +443,11 @@ export async function fileToMultimodalContent(file) {
             type: 'text',
             text: `--- File: ${file.name} ---\n${textContent}`
         };
+    }
+
+    if (fileType === 'pdf' && !originalPdf) {
+        const text = await extractPdfText(file);
+        if (text) return { type: 'text', text: pdfDocumentText(file.name, text) };
     }
 
     const base64Data = await fileToBase64(file);
@@ -478,8 +484,8 @@ export async function fileToMultimodalContent(file) {
     throw new Error(`Unsupported file type: ${fileType}`);
 }
 
-export async function filesToMultimodalContent(files) {
-    const contentPromises = files.map(file => fileToMultimodalContent(file));
+export async function filesToMultimodalContent(files, options) {
+    const contentPromises = files.map(file => fileToMultimodalContent(file, options));
     return await Promise.all(contentPromises);
 }
 
