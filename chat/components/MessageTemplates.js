@@ -2435,7 +2435,7 @@ function buildAssistantMessage(message, helpers, providerName, modelName, option
  * @param {string} providerName - Provider name (e.g., "OpenAI", "Anthropic")
  * @returns {string} HTML string
  */
-function buildTypingIndicator(id, providerName, modelName, timestamp, phase = 'requesting-key', progress = null, sessionId = '') {
+function buildTypingIndicator(id, providerName, modelName, timestamp, phase = 'requesting-key', progress = null, sessionId = '', { pdfPreview = false } = {}) {
     const isCouncil = providerName === 'LLM Council'
         || modelName === 'LLM Council'
         || providerName === 'Council'
@@ -2453,7 +2453,7 @@ function buildTypingIndicator(id, providerName, modelName, timestamp, phase = 'r
         ? `<span data-assistant-model-name class="${CLASSES.assistantModelName}" style="font-size: 0.7rem;">${escapeHtml(displayModelName)}</span>`
         : '';
     return `
-        <div id="${id}" class="typing-indicator ${CLASSES.typingWrapper}" data-provider-name="${escapeHtmlAttribute(providerName)}" data-phase="${escapeHtmlAttribute(normalizePendingPhase(phase))}"${sessionId ? ` data-pending-session-id="${escapeHtmlAttribute(sessionId)}"` : ''}>
+        <div id="${id}" class="${pdfPreview ? 'pdf-preparation-indicator' : 'typing-indicator'} ${CLASSES.typingWrapper}"${pdfPreview ? ' role="status"' : ''} data-provider-name="${escapeHtmlAttribute(providerName)}" data-phase="${escapeHtmlAttribute(normalizePendingPhase(phase))}"${sessionId ? ` data-pending-session-id="${escapeHtmlAttribute(sessionId)}"` : ''}>
             <div class="${CLASSES.assistantGroup}">
                 <div class="${CLASSES.assistantHeader}" data-assistant-header>
                     <div data-assistant-model-icon class="flex items-center justify-center w-6 h-6 flex-shrink-0 rounded-full border border-border/50 shadow ${bgClass} p-0.5">

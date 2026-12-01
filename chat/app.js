@@ -8458,11 +8458,13 @@ class ChatApp {
             consumeComposer: options.consumeComposer !== false,
             accepted: false
         };
+        const clearPdfIndicator = () => this.removeTypingIndicator(`typing-pdf-${submission.pdfPreview.id}`);
         this.sendSubmissionsInFlight.set(submissionKey, submission);
         try {
             if (files.some(isPdfAttachment) && this.chatArea && this.isViewingSession(sessionId)) {
                 submission.pdfPreview = { id: this.generateId(), role: 'user', model: submission.model,
                     content: rawContent.trim(), annotationLayout, files: files.map(({ name, type, size }) => ({ name, type, size })) };
+                submission.controller.signal.addEventListener('abort', clearPdfIndicator, { once: true });
                 if (submission.consumeComposer && options.rawContent === undefined && options.files === undefined) {
                     submission.pdfDraft = this.buildCurrentChatbarState();
                     this.applyChatbarState(null);
@@ -8499,6 +8501,10 @@ class ChatApp {
             if (this.sendSubmissionsInFlight.get(submissionKey) === submission) {
                 this.sendSubmissionsInFlight.delete(submissionKey);
             }
+            if (submission.pdfPreview) {
+                submission.controller.signal.removeEventListener('abort', clearPdfIndicator);
+                clearPdfIndicator();
+            }
             if (submission.pdfDraft && !submission.accepted) this.restorePendingPdfDraft(submission);
             this.updateInputState();
             // A rejected or stopped preflight removes its temporary transcript row.
@@ -8532,15 +8538,21 @@ class ChatApp {
     async showPendingPdfPrompt(sessionId) {
         const pending = this.getPendingSend(sessionId);
         const preview = pending?.pdfPreview;
-        if (!preview || pending.accepted || pending.controller.signal.aborted ||
+        if (!preview || pending.pdfPrepared || pending.controller.signal.aborted ||
             !this.chatArea || !this.isViewingSession(sessionId)) return;
+        const container = this.elements.messagesContainer;
         const selector = `[data-message-id="${preview.id}"]`;
-        if (this.elements.messagesContainer.querySelector(selector)) return;
-        await this.chatArea.appendMessage(preview, { pendingPdf: true });
-        const row = this.elements.messagesContainer.querySelector(selector);
-        if (row && this.isViewingSession(sessionId)) {
-            row.inert = true;
-            this.startPromptSlideUpEffect(preview.id, { persist: false });
+        if (!pending.accepted && !container.querySelector(selector)) {
+            await this.chatArea.appendMessage(preview, { pendingPdf: true });
+            if (!this.isViewingSession(sessionId) || pending.controller.signal.aborted) return;
+            const row = container.querySelector(selector);
+            if (row && !pending.accepted) {
+                row.inert = true;
+                this.startPromptSlideUpEffect(preview.id, { persist: false });
+            }
+        }
+        if (container.querySelector(selector) && !container.querySelector(`#typing-pdf-${preview.id}`)) {
+            this.showTypingIndicator(preview.model, 'preparing-pdf', preview.id);
         }
     }
 
@@ -8790,7 +8802,7 @@ class ChatApp {
 
             const typingModelName = this.normalizeModelName(submission.model || session.model) || submission.model || session.model || this.inferenceService.getDefaultModelName(session);
             let typingId = this.isViewingSession(session.id)
-                ? this.showTypingIndicator(typingModelName, initialPendingPhase)
+                ? this.showTypingIndicator(typingModelName, initialPendingPhase, submission.pdfPreview?.id)
                 : null;
 
             // Persist the turn before any key request or network work. Local-only
@@ -9438,7 +9450,7 @@ class ChatApp {
      * @param {string} modelName - Display name of the model that's "typing"
      * @returns {string} ID of the typing indicator element
      */
-    showTypingIndicator(modelName, phase = 'requesting-key') {
+    showTypingIndicator(modelName, phase = 'requesting-key', pdfPreviewId = null) {
         const model = this.state.models.find(m => m.name === modelName || m.id === modelName);
         const specialProviderName = ['LLM Council', 'Council', 'Compare', 'Parallel'].includes(modelName)
             ? modelName
@@ -9446,13 +9458,20 @@ class ChatApp {
         const providerName = specialProviderName || (model?.provider
             ? resolveProvider(model.provider).displayName
             : resolveProviderFromModelReference(modelName).displayName);
-        const id = 'typing-' + Date.now();
+        const preparingPdf = phase === 'preparing-pdf';
+        const id = preparingPdf ? `typing-pdf-${pdfPreviewId}` : 'typing-' + Date.now();
         const timestamp = Date.now();
-        const sessionId = this.getCurrentSession()?.id || '';
-        const typingHtml = this.ui.buildTypingIndicator(id, providerName, modelName, timestamp, phase, this.getSessionPendingProgress?.(sessionId) || null, sessionId);
-        this.elements.messagesContainer.insertAdjacentHTML('beforeend', typingHtml);
+        const session = this.getCurrentSession();
+        const sessionId = session?.id || '';
+        const displayPhase = preparingPdf ? this.resolvePendingPhaseForSession(session) : phase;
+        const typingHtml = this.ui.buildTypingIndicator(id, providerName, modelName, timestamp, displayPhase,
+            this.getSessionPendingProgress?.(sessionId) || null, sessionId, { pdfPreview: preparingPdf });
+        const container = this.elements.messagesContainer;
+        const previous = !preparingPdf && pdfPreviewId && container.querySelector(`#typing-pdf-${pdfPreviewId}`);
+        if (previous) previous.outerHTML = typingHtml;
+        else container.insertAdjacentHTML('beforeend', typingHtml);
         this.updateActivePromptScrollSpacer();
-        if (this.shouldAutoScrollChat()) {
+        if (!preparingPdf && this.shouldAutoScrollChat()) {
             this.scrollToBottom(true);
         }
         return id;
@@ -12410,9 +12429,7 @@ class ChatApp {
             // Change button style to indicate stop
             this.elements.sendBtn.classList.add('bg-destructive', 'hover:bg-destructive/90', 'text-destructive-foreground');
             this.elements.sendBtn.classList.remove('bg-primary', 'hover:bg-primary/90', 'text-primary-foreground');
-            const pendingSend = this.getPendingSend(sessionId);
-            this.elements.messageInput.placeholder = pendingSend?.pdfPreview && !pendingSend.pdfPrepared
-                ? 'Preparing PDF…' : 'Waiting for response...';
+            this.elements.messageInput.placeholder = 'Waiting for response...';
         } else {
             // Restore send icon
             renderSendVisual('idle', `

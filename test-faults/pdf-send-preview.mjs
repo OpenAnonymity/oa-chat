@@ -33,7 +33,12 @@ try {
     const bubble = page.locator('.message-user').filter({ hasText: prompt });
     await bubble.waitFor();
     assert.equal(await draft.inputValue(), '');
-    assert.equal(await draft.getAttribute('placeholder'), 'Preparing PDF…');
+    const preparing = page.locator('#messages-container .pdf-preparation-indicator');
+    await preparing.waitFor();
+    const initialLabel = await preparing.locator('.pending-response-label').innerText();
+    assert.equal(initialLabel, 'Requesting ephemeral key');
+    assert.ok((await preparing.boundingBox()).y >= (await bubble.boundingBox()).y + (await bubble.boundingBox()).height);
+    assert.equal(await draft.getAttribute('placeholder'), 'Waiting for response...');
     assert.equal(await page.evaluate(() => window.app.uploadedFiles.length), 0);
     assert.equal(await page.evaluate(() => window.app.state.currentSessionId), null);
     await page.evaluate(() => window.resumePdfSession());
@@ -46,17 +51,50 @@ try {
     assert.equal(await bubble.count(), 1);
     assert.equal(await row.getAttribute('data-message-id'), previewId);
     assert.equal(await row.evaluate(el => el.inert), true);
+    assert.equal(await preparing.count(), 1);
     assert.equal((await providerLog()).length, 0);
 
     // Stop before acceptance: the preview disappears and the same draft can retry.
     await page.locator('#send-btn').click();
     await bubble.waitFor({ state: 'hidden' });
+    assert.equal(await preparing.count(), 0);
     assert.equal(await draft.inputValue(), prompt);
     assert.equal(await page.evaluate(() => window.app.uploadedFiles.length), 1);
     await page.locator('#send-btn').click();
     await bubble.waitFor();
+    await page.evaluate(() => {
+        const app = window.app;
+        const prepare = app.ensureMessageFileMetadata.bind(app);
+        const acquire = app.acquireAndSetAccess.bind(app);
+        const metadataGate = Promise.withResolvers();
+        const keyGate = Promise.withResolvers();
+        window.resumePdfMetadata = metadataGate.resolve;
+        window.resumeKey = keyGate.resolve;
+        app.ensureMessageFileMetadata = async (...args) => {
+            window.pdfMetadataStarted = true;
+            await metadataGate.promise;
+            return prepare(...args);
+        };
+        app.acquireAndSetAccess = async (...args) => {
+            await keyGate.promise;
+            return acquire(...args);
+        };
+    });
     await draft.fill('Next question');
     resumeRead.resolve();
+    await page.waitForFunction(() => window.pdfMetadataStarted);
+    await page.evaluate(() => window.app.renderMessages());
+    assert.equal(await preparing.count(), 1);
+    assert.equal(await page.locator('.typing-indicator').count(), 0);
+    const statusTop = (await preparing.boundingBox()).y;
+    await page.evaluate(() => window.resumePdfMetadata());
+    const requesting = page.locator('.typing-indicator[data-phase="requesting-key"]');
+    await requesting.waitFor();
+    assert.equal(await preparing.count(), 0);
+    assert.equal(await requesting.count(), 1);
+    assert.equal(await requesting.locator('.pending-response-label').innerText(), initialLabel);
+    assert.ok(Math.abs((await requesting.boundingBox()).y - statusTop) < 8, 'reply status shifted during handoff');
+    await page.evaluate(() => window.resumeKey());
     await settled(page);
     assert.equal(await draft.inputValue(), 'Next question');
     const saved = await page.evaluate(() => window.chatDB.getSessionMessages(window.app.state.currentSessionId));
@@ -67,7 +105,30 @@ try {
     assert.equal(await bubble.count(), 1);
     assert.equal(await row.evaluate(el => el.inert), false);
     assert.equal(await row.getAttribute('data-message-id'), users[0].id);
-    console.log('PASS prompt visible before PDF.js, Stop restores the draft, retry saves one extracted PDF turn');
+    // Stop after acceptance also clears progress immediately, even if a local
+    // conversion has to finish before the send can unwind.
+    await page.evaluate(() => {
+        const prepare = window.app.ensureMessageFileMetadata.bind(window.app);
+        const gate = Promise.withResolvers();
+        window.resumeStoppedConversion = gate.resolve;
+        window.app.ensureMessageFileMetadata = async (...args) => {
+            window.stoppableConversionStarted = true;
+            await gate.promise;
+            return prepare(...args);
+        };
+    });
+    await page.locator('#file-upload-input').setInputFiles({
+        name: file.name, mimeType: file.type, buffer: Buffer.from(await file.arrayBuffer())
+    });
+    await page.locator('#send-btn').click();
+    await page.waitForFunction(() => window.stoppableConversionStarted);
+    await preparing.waitFor();
+    assert.equal(await preparing.locator('.pending-response-label').innerText(), 'Waiting for response');
+    await page.locator('#send-btn').click();
+    await preparing.waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.resumeStoppedConversion());
+    await settled(page);
+    console.log('PASS PDF preparation appears under the prompt, survives redraw, hands off to key acquisition in place and clears on Stop');
 } finally {
     await stack.stop();
 }

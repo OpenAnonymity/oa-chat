@@ -2107,7 +2107,9 @@ export default class ChatArea {
         // If session is streaming but no assistant message exists yet (message not saved to DB),
         // show a typing indicator so the user knows a response is pending
         const lastMsg = messages[messages.length - 1];
-        const needsTypingIndicator = isSessionStreaming && (!lastMsg || lastMsg.role === 'user');
+        const pendingSend = this.app.getPendingSend?.(session.id);
+        const preparingPdf = pendingSend?.pdfPreview && !pendingSend.pdfPrepared;
+        const needsTypingIndicator = isSessionStreaming && !preparingPdf && (!lastMsg || lastMsg.role === 'user');
         if (needsTypingIndicator) {
             // Get provider from session model for the typing indicator
             const sessionModel = this.app.state.models?.find(m => m.name === session.model || m.id === session.model);
