@@ -1,5 +1,6 @@
 import { annotationIcon } from './sentAnnotations.js';
 import { readSentAnnotations } from '../domain/quickAsk.js';
+import { isPdfAttachment } from '../domain/pdfContent.js';
 /**
  * Message Templates Module
  * Provides pure HTML template functions and shared class constants for message rendering.
@@ -628,6 +629,8 @@ const USER_MESSAGE_COLLAPSE_THRESHOLD = 560;
  */
 function buildUserMessage(message, options = {}) {
     const fileAttachments = buildFileAttachments(message.files);
+    const pdfSessionAttribute = message.sessionId && !message.isLocalOnly && Array.isArray(message.files) && message.files.some(isPdfAttachment)
+        ? ` data-pdf-session="${escapeHtmlAttribute(message.sessionId)}"` : '';
     const { isEditing = false } = options;
 
     // If in edit mode, show the edit form instead of the static message
@@ -657,7 +660,7 @@ function buildUserMessage(message, options = {}) {
                                     </button>
         ` : '';
         return `
-            <div class="${CLASSES.userWrapper}" data-message-id="${safeMessageId}"${getRawContentAttribute(message.content)}>
+            <div class="${CLASSES.userWrapper}"${pdfSessionAttribute} data-message-id="${safeMessageId}"${getRawContentAttribute(message.content)}>
                 <div class="${CLASSES.userGroup}">
                     <div class="edit-prompt-form w-full">
                         <div class="edit-prompt-input-card rounded-lg border border-border bg-background p-1.5 shadow-sm">
@@ -779,7 +782,7 @@ function buildUserMessage(message, options = {}) {
 
     // Normal display mode with action buttons (shown on hover)
     return `
-        <div class="${CLASSES.userWrapper}" data-message-id="${message.id}"${getRawContentAttribute(message.content)}>
+        <div class="${CLASSES.userWrapper}"${pdfSessionAttribute} data-message-id="${message.id}"${getRawContentAttribute(message.content)}>
             <div class="${CLASSES.userGroup}">
                 ${sentChip}
                 ${annotation && !displayText && !fileAttachments ? '' : `<div class="${CLASSES.userBubble} ${scrubberTogglableClass} ${heightLockedClass}" style="${lockedHeightStyle}">

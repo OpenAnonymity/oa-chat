@@ -8461,7 +8461,11 @@ class ChatApp {
         const clearPdfIndicator = () => this.removeTypingIndicator(`typing-pdf-${submission.pdfPreview.id}`);
         this.sendSubmissionsInFlight.set(submissionKey, submission);
         try {
-            if (files.some(isPdfAttachment) && this.chatArea && this.isViewingSession(sessionId)) {
+            // The rendered transcript already identifies its PDF attachments.
+            // Looking them up in storage here would delay the follow-up bubble.
+            const pdfFollowUp = sessionId && options.rawContent === undefined &&
+                this.elements.messagesContainer?.querySelector?.(':scope > [data-pdf-session]')?.dataset.pdfSession === sessionId;
+            if ((pdfFollowUp || files.some(isPdfAttachment)) && this.chatArea && this.isViewingSession(sessionId)) {
                 submission.pdfPreview = { id: this.generateId(), role: 'user', model: submission.model,
                     content: rawContent.trim(), annotationLayout, files: files.map(({ name, type, size }) => ({ name, type, size })) };
                 submission.controller.signal.addEventListener('abort', clearPdfIndicator, { once: true });

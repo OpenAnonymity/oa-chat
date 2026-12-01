@@ -128,7 +128,59 @@ try {
     await preparing.waitFor({ state: 'hidden' });
     await page.evaluate(() => window.resumeStoppedConversion());
     await settled(page);
-    console.log('PASS PDF preparation appears under the prompt, survives redraw, hands off to key acquisition in place and clears on Stop');
+    // Reopen the chat so the PDF hint must come from saved history. Block
+    // IndexedDB reads to check that a plain-text follow-up still paints first.
+    await page.reload();
+    await bubble.waitFor();
+    await page.waitForFunction(() => window.chatInputReady && window.app?.state?.models?.length > 0);
+    await page.evaluate(() => {
+        window.app.signInPolicy = { ...window.app.signInPolicy, required: false };
+        window.app.accountModal?.close?.();
+        const db = window.chatDB;
+        const read = db.getSessionMessages.bind(db);
+        const gate = Promise.withResolvers();
+        window.releaseHistory = gate.resolve;
+        db.getSessionMessages = async (...args) => {
+            window.historyReadStarted = true;
+            await gate.promise;
+            return read(...args);
+        };
+    });
+    const followUp = 'What did the saved document say?';
+    await script([{ kind: 'ok', text: 'Local document verification.' }]);
+    await draft.fill(followUp);
+    await page.locator('#send-btn').click();
+    const followUpBubble = page.locator('.message-user').filter({ hasText: followUp });
+    await followUpBubble.waitFor();
+    await page.waitForFunction(() => window.historyReadStarted);
+    assert.equal(await draft.inputValue(), '');
+    assert.equal(await preparing.count(), 1);
+    assert.equal((await providerLog()).length, 0);
+    const request = page.waitForRequest(req => req.url().includes('/chat/completions') && req.postData()?.includes(followUp));
+    await page.evaluate(() => window.releaseHistory());
+    const messages = (await request).postDataJSON().messages;
+    assert.ok(messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('Local document verification')));
+    await settled(page);
+    assert.equal(await followUpBubble.count(), 1);
+    const followUpRows = await page.evaluate(async text =>
+        (await window.chatDB.getSessionMessages(window.app.state.currentSessionId)).filter(m => m.content === text), followUp);
+    assert.equal(followUpRows.length, 1);
+    assert.ok(!followUpRows[0].files?.length);
+    // Exercise a real context-size rejection after the optimistic echo.
+    await page.evaluate(() => {
+        const app = window.app;
+        const models = app.getModelsForSession.bind(app);
+        app.getModelsForSession = (...args) => models(...args).map(model => ({ ...model, context_length: 1 }));
+    });
+    await script([{ kind: 'ok', text: 'Unexpected request' }]);
+    const rejectedText = 'Another follow-up about this document';
+    await draft.fill(rejectedText);
+    await page.locator('#send-btn').click();
+    await page.getByText(/estimated text size exceeds the model’s context limit/).first().waitFor();
+    assert.equal(await draft.inputValue(), rejectedText);
+    await page.locator('.message-user').filter({ hasText: rejectedText }).waitFor({ state: 'hidden' });
+    assert.equal((await providerLog()).length, 0);
+    console.log('PASS PDF uploads and follow-ups echo before preparation, preserve document context and restore rejected drafts');
 } finally {
     await stack.stop();
 }
