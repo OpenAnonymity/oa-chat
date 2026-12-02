@@ -1442,25 +1442,47 @@ html.switching-theme *::after {
     display: none;
 }
 
-/* #input-card radius 0.5rem - 6px padding would be 2px; 6px reads as the
-   same family by eye. */
-.annotation-chip {
+.annotation-chip-group {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    height: 30px;
-    padding: 0 12px 0 10px;
-    border-radius: 6px;
+    border-radius: 10px;
     border: 1px solid hsl(var(--color-border));
     background: hsl(var(--color-background));
     color: hsl(var(--color-foreground));
+}
+
+.annotation-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 9px;
     font-size: 0.8125rem;
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     -webkit-tap-highlight-color: transparent;
     transition: background-color 150ms ease;
+}
+
+.annotation-chip-group:has(.annotation-chip-remove) .annotation-chip { padding-right: 2px; }
+.annotation-chip-remove {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 28px;
+    margin-right: 1px;
+    border-radius: 9px;
+}
+.annotation-chip-remove svg {
+    width: 20px;
+    height: 20px;
+    padding: 4px;
+    border-radius: 50%;
+    background: hsl(var(--color-foreground));
+    color: hsl(var(--color-background));
 }
 
 .annotation-chip svg {
@@ -1480,7 +1502,7 @@ html.switching-theme *::after {
     z-index: 30;
     left: 0.375rem;
     bottom: calc(100% + 8px);
-    width: min(22rem, calc(100% - 0.75rem));
+    width: min(24rem, calc(100% - 0.75rem));
     max-height: min(20rem, 50vh);
     overflow-y: auto;
     padding: 6px;
@@ -1510,8 +1532,8 @@ html.switching-theme *::after {
 /* 14px list radius - 6px padding = 8px. */
 .annotation-item {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) 28px;
-    gap: 10px;
+    grid-template-columns: max-content minmax(0, 1fr) 28px 28px;
+    gap: 4px;
     align-items: start;
     padding: 8px;
     border-radius: 8px;
@@ -1524,17 +1546,18 @@ html.switching-theme *::after {
 }
 
 .annotation-number {
-    min-width: 18px;
-    height: 18px;
-    margin-top: 1px;
-    border-radius: 5px;
-    border: 1px solid hsl(var(--color-border));
     color: hsl(var(--color-muted-foreground));
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 16px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
     font-variant-numeric: tabular-nums;
-    text-align: center;
+}
+
+.annotation-item-caption {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: hsl(var(--color-muted-foreground));
 }
 
 .annotation-item-body, .sent-annotation-source {
@@ -1566,7 +1589,7 @@ html.switching-theme *::after {
     overflow-wrap: break-word;
 }
 
-.annotation-remove {
+.annotation-edit, .annotation-remove {
     display: grid;
     place-items: center;
     width: 28px;
@@ -1577,7 +1600,7 @@ html.switching-theme *::after {
 }
 
 @media (hover: hover) {
-    .annotation-remove:hover {
+    .annotation-edit:hover, .annotation-remove:hover {
         background: hsl(var(--color-muted));
         color: hsl(var(--color-foreground));
     }

@@ -34,6 +34,14 @@ try {
     }
     await annotate('Discard this');
     assert.deepEqual(await highlightedQuote(), []);
+    const composer = page.locator('#message-input');
+    await composer.fill('Keep my draft');
+    await page.getByRole('button', { name: 'Remove draft annotation' }).press('Enter');
+    await chip.waitFor({ state: 'hidden' });
+    assert.equal(await composer.inputValue(), 'Keep my draft');
+    assert.equal(await composer.evaluate(el => document.activeElement === el), true);
+    await composer.fill('');
+    await annotate('Discard from the list');
     await chip.press('Enter');
     assert.deepEqual(await highlightedQuote(), [quote]);
     await page.getByRole('button', { name: 'Remove annotation 1' }).press('Enter');
@@ -44,14 +52,13 @@ try {
     await annotate('Second note', page.locator('.message-assistant .message-content p').filter({ hasText: secondQuote }).first());
     await chip.press('Enter');
     assert.deepEqual(await highlightedQuote(), []);
+    assert.equal(await page.getByRole('button', { name: 'Remove draft annotation' }).count(), 0);
     await page.locator('.annotation-item-body').nth(1).press('Enter');
     assert.deepEqual(await highlightedQuote(), [secondQuote]);
-    await page.getByRole('textbox', { name: 'Optional comment' }).press('Escape');
-    await chip.press('Enter');
     await page.getByRole('button', { name: 'Remove annotation 2' }).press('Enter');
     await page.keyboard.press('Escape');
     await chip.press('Enter');
-    await page.locator('.annotation-item-body').press('Enter');
+    await page.getByRole('button', { name: 'Edit annotation 1' }).press('Enter');
     const field = page.getByRole('textbox', { name: 'Optional comment' });
     await field.fill('Keep this comment');
     await field.press('Enter');

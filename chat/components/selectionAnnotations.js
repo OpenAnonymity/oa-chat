@@ -16,7 +16,20 @@ const ACTIVE_HIGHLIGHT = 'oa-annotation-active';
 
 const SEND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" /></svg>';
 
-const REMOVE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" width="14" height="14" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18" /></svg>';
+const CLOSE_ICON = '<path stroke-linecap="round" d="m6 6 12 12M18 6 6 18"/>';
+const PENCIL_ICON = '<path stroke-linecap="round" stroke-linejoin="round" d="m15 5 4 4M3.5 20.5l4.9-1.1L20 7.8a2.8 2.8 0 0 0-4-4L4.5 15.4z"/>';
+const TRASH_ICON = '<path stroke-linecap="round" stroke-linejoin="round" d="M3.5 6.5h17M9 6.5V5a3 3 0 0 1 6 0v1.5m-9.5 0 .9 12.8a2 2 0 0 0 2 1.7h7.2a2 2 0 0 0 2-1.7l.9-12.8M10 10v7m4-7v7"/>';
+
+function iconButton(className, label, path, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = `<svg fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="16" height="16" aria-hidden="true">${path}</svg>`;
+    button.addEventListener('click', onClick);
+    return button;
+}
 
 function closestElement(node) {
     if (!node) return null;
@@ -384,6 +397,8 @@ export default class SelectionAnnotations {
             this.toggleList(false);
             return;
         }
+        const bubble = document.createElement('div');
+        bubble.className = 'annotation-chip-group';
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'annotation-chip';
@@ -394,7 +409,11 @@ export default class SelectionAnnotations {
         label.textContent = `${notes.length} annotation${notes.length === 1 ? '' : 's'}`;
         chip.appendChild(label);
         chip.addEventListener('click', () => this.toggleList());
-        row.appendChild(chip);
+        bubble.appendChild(chip);
+        if (notes.length === 1) {
+            bubble.appendChild(iconButton('annotation-chip-remove', 'Remove draft annotation', CLOSE_ICON, () => this.remove(notes[0])));
+        }
+        row.appendChild(bubble);
 
         notes.forEach((note, index) => {
             const item = document.createElement('div');
@@ -402,32 +421,28 @@ export default class SelectionAnnotations {
             const number = document.createElement('span');
             number.className = 'annotation-number';
             number.setAttribute('aria-hidden', 'true');
-            number.textContent = String(index + 1);
+            number.textContent = `${index + 1}.`;
             const body = document.createElement('button');
             body.type = 'button';
             body.className = 'annotation-item-body';
-            body.title = 'Show passage and edit comment';
-            body.addEventListener('click', () => this.edit(note));
+            body.title = 'Show selected passage';
+            body.addEventListener('click', () => this.highlight(this.findRange(note)));
+            const caption = document.createElement('span');
+            caption.className = 'annotation-item-caption';
+            caption.textContent = 'Selected text:';
             const quote = document.createElement('span');
             quote.className = 'annotation-item-quote';
             quote.textContent = (note.complete === false ? note.quote : note.text).replace(/\s+/g, ' ').trim();
-            body.appendChild(quote);
+            body.append(caption, quote);
             if (note.comment) {
                 const comment = document.createElement('span');
                 comment.className = 'annotation-item-comment';
                 comment.textContent = note.comment;
                 body.appendChild(comment);
             }
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'annotation-remove';
-            remove.setAttribute('aria-label', `Remove annotation ${index + 1}`);
-            remove.innerHTML = REMOVE_ICON;
-            remove.addEventListener('click', (event) => {
-                event.stopPropagation();
-                this.remove(note);
-            });
-            item.append(number, body, remove);
+            const edit = iconButton('annotation-edit', `Edit annotation ${index + 1}`, PENCIL_ICON, () => this.edit(note));
+            const remove = iconButton('annotation-remove', `Remove annotation ${index + 1}`, TRASH_ICON, () => this.remove(note));
+            item.append(number, body, edit, remove);
             list.appendChild(item);
         });
     }
