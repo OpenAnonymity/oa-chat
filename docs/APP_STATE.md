@@ -5542,8 +5542,9 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   Shift+Enter adds a line. Enter or the checkmark saves the annotation, with or
   without a comment. Esc discards it; a click elsewhere saves what was typed
   (in edit mode, a cleared comment too) and dismisses only an empty new card.
-  Because that click commits first, pressing Send with a typed card open sends
-  the note with the message. A full `ChatArea.render` keeps the card:
+  If Send is already enabled, clicking it saves the open comment and includes it
+  in the message. When a new annotation is the only draft content, save it with
+  the checkmark or Enter to enable Send. A full `ChatArea.render` keeps the card:
   `beforeRender` stores the mode, note and typed text, and `render()` (a
   wrapper around `renderTranscript`) calls `resumeField` once in a `finally`,
   for its own generation only, so early returns and errors never leave a stored
@@ -5559,7 +5560,7 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   every programmatic scroll, such as reopening an editor) and highlights it for three seconds;
   if the passage is gone, drafts and sent notes both toast "The original passage
   is no longer available." A single draft reveals a small × on chip hover or
-  keyboard focus. The chip reserves room for the × and keeps the same background
+  keyboard focus for direct removal. The chip reserves room for the × and keeps the same background
   and width. Touch users can open the chip and remove the draft with the trash
   button. In the list, the quote reveals its source, the pencil edits the comment,
   and the trash button removes only that entry. Removing the last entry returns

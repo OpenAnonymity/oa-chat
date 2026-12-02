@@ -65,7 +65,9 @@ try {
             await page.waitForTimeout(3100);
             assert.equal(await input.inputValue(), comment + '\nSecond line');
             assert.deepEqual(await highlightedQuote(), [quote]);
+            assert.equal(await page.locator('#send-btn').isDisabled(), true);
             await page.getByRole('button', { name: 'Save annotation' }).click();
+            assert.equal(await page.locator('#send-btn').isEnabled(), true);
             await chip.click();
             assert.equal(await page.locator('.annotation-item-comment').innerText(), comment + '\nSecond line');
             await page.keyboard.press('Escape');
