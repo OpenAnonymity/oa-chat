@@ -1381,7 +1381,18 @@ html.switching-theme *::after {
 }
 
 ::highlight(oa-annotation-active) {
-    background-color: hsl(var(--blue-500) / 0.25);
+    background-color: hsl(var(--blue-500) / 0.35);
+}
+.annotation-source-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.35;
+}
+.annotation-source-overlay > span {
+    position: absolute;
+    background: hsl(var(--blue-500));
 }
 
 /* Sent annotations stay with their prompt, including after a reload. */

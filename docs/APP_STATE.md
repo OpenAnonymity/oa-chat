@@ -5536,7 +5536,8 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   opens a multiline comment card anchored to the selection. The selection toolbar
   follows its passage on scroll and reappears when the passage scrolls back into
   view. The card wraps and grows with its text. The source remains highlighted
-  while editing in browsers with CSS Custom Highlights. Shift+Enter adds a line.
+  while editing. Browsers without CSS Custom Highlights paint the visible selection
+  rectangles separately so typing keeps its caret. Shift+Enter adds a line.
   Enter or the checkmark saves the annotation, with or without a comment; Esc or
   a click elsewhere cancels. Nothing is sent yet.
 - Passages stay unmarked while drafting. Opening a one-note chip or selecting
@@ -5558,8 +5559,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   and redacted previews. A failed or superseded scrub preserves the draft.
   A background send consumes only the annotation versions it captured.
 - After sending, the user row shows a right-aligned, expandable annotation
-  count and the separate typed prompt, if any. Numbered links at the end of
-  the reply open and focus the matching quote and comment. The stored prompt
+  count and the separate typed prompt, if any. Numbered links appear beside
+  the paragraph, list entry or table cell that matches the quote or comment.
+  The client compares whole phrases and shared terms separately in each answer.
+  Ambiguous or unmatched notes remain available in the count chip. The stored prompt
   and provider payload still contain the full text. Only section lengths are
   used to fold the prompt. New sends also retain the source message ID,
   optional Parallel lane, offset and selection length for navigation. A source

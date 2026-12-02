@@ -58,6 +58,7 @@ export default class SelectionAnnotations {
         this.chipRow = null;
         this.list = null;
         this.highlightTimer = null;
+        this.editHighlightOverlay = null;
         this.nativeRange = null;
         this.listenersBound = false;
     }
@@ -97,7 +98,7 @@ export default class SelectionAnnotations {
         const notes = this.bySession.get(sessionId);
         if (!notes?.length) return;
         const remove = new Set(ids || notes.map(note => note.id));
-        this.clearHighlight();
+        if (!this.editing && sessionId === this.currentSessionId()) this.clearHighlight();
         const kept = notes.filter(note => !remove.has(note.id));
         if (kept.length) this.bySession.set(sessionId, kept);
         else this.bySession.delete(sessionId);
@@ -311,6 +312,7 @@ export default class SelectionAnnotations {
         field.style.setProperty('--annotation-origin', `${Math.round(centerX - left)}px ${above ? '100%' : '0%'}`);
         field.style.left = `${Math.round(left)}px`;
         field.style.top = `${Math.round(Math.max(margin, top))}px`;
+        if (this.editHighlightOverlay && isLive(range)) this.paintEditHighlight(range);
     }
 
     // ---- on-demand source highlighting ------------------------------------
@@ -341,12 +343,34 @@ export default class SelectionAnnotations {
 
     clearHighlight() {
         clearTimeout(this.highlightTimer);
+        this.editHighlightOverlay?.remove();
+        this.editHighlightOverlay = null;
         globalThis.CSS?.highlights?.delete(ACTIVE_HIGHLIGHT);
         if (this.nativeRange) {
             const selection = window.getSelection();
             if (selection?.rangeCount && selection.getRangeAt(0) === this.nativeRange) selection.removeAllRanges();
             this.nativeRange = null;
         }
+    }
+
+    // Older browsers lose the native selection when typing into a textarea.
+    // Paint only visible rectangles, without moving the caret or wrapping chat text.
+    paintEditHighlight(range) {
+        const overlay = this.editHighlightOverlay;
+        const viewport = this.app.elements.chatArea.getBoundingClientRect();
+        const marks = document.createDocumentFragment();
+        for (const rect of range.getClientRects()) {
+            const left = Math.max(rect.left, viewport.left);
+            const right = Math.min(rect.right, viewport.right);
+            const top = Math.max(rect.top, viewport.top);
+            const bottom = Math.min(rect.bottom, viewport.bottom);
+            if (right <= left || bottom <= top) continue;
+            const mark = document.createElement('span');
+            Object.assign(mark.style, { left: left + 'px', top: top + 'px',
+                width: (right - left) + 'px', height: (bottom - top) + 'px' });
+            marks.appendChild(mark);
+        }
+        overlay.replaceChildren(marks);
     }
 
     highlight(range, { editing = false, scroll = true } = {}) {
@@ -361,7 +385,14 @@ export default class SelectionAnnotations {
         }
         if (globalThis.CSS?.highlights && typeof Highlight === 'function') {
             CSS.highlights.set(ACTIVE_HIGHLIGHT, new Highlight(range));
-        } else if (!editing) {
+        } else if (editing) {
+            const overlay = document.createElement('div');
+            overlay.className = 'annotation-source-overlay';
+            overlay.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(overlay);
+            this.editHighlightOverlay = overlay;
+            // openField positions the editor and paints its source together.
+        } else {
             const selection = window.getSelection();
             selection?.removeAllRanges();
             selection?.addRange(range);
@@ -462,7 +493,7 @@ export default class SelectionAnnotations {
         if (!this.list) return;
         const open = (force ?? this.list.dataset.state !== 'open') && this.hasAny();
         this.list.dataset.state = open ? 'open' : 'closed';
-        this.clearHighlight();
+        if (!this.editing) this.clearHighlight();
         if (open) {
             const notes = this.notes();
             if (notes.length === 1) this.highlight(this.findRange(notes[0]));
