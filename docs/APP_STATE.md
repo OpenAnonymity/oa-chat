@@ -5536,7 +5536,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
 ## 2026-11-30: "Add to chat" annotations beside Ask on selected response text
 
 - The selection popover (`ChatArea.ensureQuickAskPopover`) is one text-only
-  toolbar, "Add to chat" | "Ask". Each half fills edge to edge on hover (no
+  toolbar for dragged text, a double-clicked word or a selected paragraph.
+  A browser-generated trailing newline can put the DOM endpoint outside the
+  final reply. The toolbar clips it to the reply when the visible text agrees.
+  Each half ("Add to chat" or "Ask") fills edge to edge on hover (no
   inset; the pill's `overflow: hidden` rounds the outer corners) with a
   full-height hairline divider. Ask is unchanged (`.quick-ask-ask-btn`).
 - "Add to chat" (`ChatArea.addSelectionToChat` → `components/selectionAnnotations.js`)
@@ -5562,7 +5565,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   and inside the chat area horizontally. Edit mode labels the dialog "Edit
   annotation". Nothing is sent yet.
 - Saved passages are unmarked. Opening a chip (draft or sent, any count) only
-  toggles its list and never moves the chat. Selecting a note's quote glides to
+  shows its list and never moves the chat. Hovering over the draft chip previews
+  its list without moving focus. Moving into the list keeps it open, and clicking
+  the chip pins it open. Keyboard activation and touch open the same list.
+  Selecting a note's quote glides to
   its source (`highlight(…, { glide: true })`; instant under reduced motion and for
   every programmatic scroll, such as reopening an editor) and highlights it for three seconds;
   if the passage is gone, drafts and sent notes both toast "The original passage

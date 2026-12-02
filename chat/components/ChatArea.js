@@ -475,20 +475,39 @@ export default class ChatArea {
         if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
 
         if (selection.getRangeAt(0) === this.annotations?.nativeRange) return null;
-        const selectedText = normalizeQuickAskSelection(selection.toString());
+        const sourceText = selection.toString();
+        const selectedText = normalizeQuickAskSelection(sourceText);
         if (!selectedText) return null;
 
-        const range = selection.getRangeAt(0);
-        const commonNode = range.commonAncestorContainer;
-        const commonEl = commonNode.nodeType === Node.ELEMENT_NODE
-            ? commonNode
-            : commonNode.parentElement;
-        const contentEl = commonEl?.closest?.('.message-content');
+        const range = selection.getRangeAt(0).cloneRange();
+        const start = range.startContainer;
+        const startEl = start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement;
+        const contentEl = startEl?.closest('.message-content');
         if (!contentEl || contentEl.closest('.quick-ask-window')) return null;
 
         const messageEl = contentEl.closest('[data-message-id]');
         if (!messageEl || !messageEl.querySelector('.message-assistant')) return null;
         if (messageEl.dataset.scrubberRestored === 'true') return null;
+
+        if (!contentEl.contains(range.endContainer)) {
+            // Native paragraph selection can include a trailing newline whose
+            // DOM endpoint is in the next row or the composer. Ignore only
+            // whitespace and unrendered text beyond the reply. Comparing the
+            // whole range as a string loses native line breaks and KaTeX layout.
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let last = contentEl;
+            while (last.lastChild) last = last.lastChild;
+            walker.currentNode = last;
+            const segment = document.createRange();
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (range.comparePoint(node, 0) > 0) break;
+                segment.selectNodeContents(node);
+                if (node === range.endContainer) segment.setEnd(node, range.endOffset);
+                if (!segment.toString().trim() || getComputedStyle(node.parentElement).visibility !== 'visible') continue;
+                if (Array.from(segment.getClientRects()).some(rect => rect.width && rect.height)) return null;
+            }
+            range.setEnd(contentEl, contentEl.childNodes.length);
+        }
 
         let rect = range.getBoundingClientRect();
         if (!rect || (rect.width === 0 && rect.height === 0)) {
@@ -498,11 +517,10 @@ export default class ChatArea {
 
         // Kept for "Add to chat", which turns it into Markdown only when
         // pressed (not on every mouseup or Shift+Arrow).
-        const quoteRange = range.cloneRange();
         return {
             selectedText,
-            sourceText: selection.toString(),
-            quoteRange,
+            sourceText,
+            quoteRange: range,
             messageId: messageEl.dataset.messageId || '',
             rect: {
                 top: rect.top,

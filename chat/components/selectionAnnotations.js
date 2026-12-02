@@ -57,6 +57,8 @@ export default class SelectionAnnotations {
         this.fieldInput = null;
         this.chipRow = null;
         this.list = null;
+        this.listPreview = false;
+        this.previewCloseTimer = null;
         this.highlightTimer = null;
         this.editHighlightOverlay = null;
         this.nativeRange = null;
@@ -292,8 +294,9 @@ export default class SelectionAnnotations {
         }, true);
         document.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape' || this.list?.dataset.state !== 'open') return;
+            const restoreChipFocus = !this.listPreview;
             this.toggleList(false);
-            this.chipRow?.querySelector('.annotation-chip')?.focus();
+            if (restoreChipFocus) this.chipRow?.querySelector('.annotation-chip')?.focus();
         });
         window.addEventListener('resize', () => this.sizeField());
     }
@@ -453,6 +456,20 @@ export default class SelectionAnnotations {
 
     // ---- composer chip and list ------------------------------------------------
 
+    bindPreviewHover(element) {
+        element.addEventListener('pointerenter', event => {
+            if (event.pointerType !== 'mouse' || this.editing) return;
+            clearTimeout(this.previewCloseTimer);
+            if (this.list.dataset.state !== 'open' && element !== this.list) this.toggleList(true, true);
+        });
+        element.addEventListener('pointerleave', () => {
+            if (!this.listPreview) return;
+            // Allow the pointer to cross the gap between the chip and the list.
+            clearTimeout(this.previewCloseTimer);
+            this.previewCloseTimer = setTimeout(() => this.toggleList(false), 300);
+        });
+    }
+
     ensureComposer() {
         if (this.chipRow?.isConnected) return true;
         const previews = this.app.elements?.filePreviewsContainer || document.getElementById('file-previews-container');
@@ -471,6 +488,11 @@ export default class SelectionAnnotations {
         card.appendChild(list);
         this.chipRow = row;
         this.list = list;
+        this.bindPreviewHover(list);
+        list.addEventListener('focusin', () => {
+            clearTimeout(this.previewCloseTimer);
+            this.listPreview = false;
+        });
         this.bindListeners();
         return true;
     }
@@ -490,6 +512,7 @@ export default class SelectionAnnotations {
         }
         const bubble = document.createElement('div');
         bubble.className = 'annotation-chip-group';
+        this.bindPreviewHover(bubble);
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'annotation-chip';
@@ -499,7 +522,7 @@ export default class SelectionAnnotations {
         const label = document.createElement('span');
         label.textContent = `${notes.length} annotation${notes.length === 1 ? '' : 's'}`;
         chip.appendChild(label);
-        chip.addEventListener('click', () => this.toggleList());
+        chip.addEventListener('click', () => this.toggleList(this.listPreview ? true : undefined));
         bubble.appendChild(chip);
         if (notes.length === 1) {
             bubble.appendChild(iconButton('annotation-chip-remove', 'Remove draft annotation', CLOSE_ICON, () => this.remove(notes[0])));
@@ -539,13 +562,15 @@ export default class SelectionAnnotations {
         });
     }
 
-    toggleList(force) {
+    toggleList(force, preview = false) {
         if (!this.list) return;
+        clearTimeout(this.previewCloseTimer);
         const open = (force ?? this.list.dataset.state !== 'open') && this.hasAny();
         this.list.dataset.state = open ? 'open' : 'closed';
-        if (!this.editing) this.clearHighlight();
+        if (!this.editing && !preview && !this.listPreview) this.clearHighlight();
+        this.listPreview = open && preview;
         // Opening never moves the chat; selecting a note reveals its passage.
-        if (open) this.list.querySelector('.annotation-item-body')?.focus({ preventScroll: true });
+        if (open && !preview) this.list.querySelector('.annotation-item-body')?.focus({ preventScroll: true });
         this.chipRow?.querySelector('.annotation-chip')?.setAttribute('aria-expanded', String(open));
     }
 }

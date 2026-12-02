@@ -10,6 +10,42 @@ try {
     await script([{ kind: 'ok', text: [paragraphs, quote, secondQuote, paragraphs].join('\n\n') }]);
     await send(page, 'Give me a passage.');
     await settled(page);
+    // Exercise the native mouse gestures on the final paragraph. A paragraph
+    // selection in Chromium can end outside the reply, past its action row.
+    const lastParagraph = page.locator('.message-assistant .message-content p').last();
+    await lastParagraph.scrollIntoViewIfNeeded();
+    const point = await lastParagraph.evaluate(p => {
+        const range = document.createRange();
+        range.setStart(p.firstChild, 3);
+        range.setEnd(p.firstChild, 4);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    for (const [clickCount, expected] of [[2, 'paragraph'], [3, 'A paragraph for scrolling.']]) {
+        await page.mouse.click(point.x, point.y, { clickCount });
+        await page.getByRole('button', { name: 'Ask', exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => window.app.chatArea.quickAsk.selectionRange.toString().trim()), expected);
+        await page.keyboard.press('Escape');
+    }
+    const richSelection = await lastParagraph.evaluate(p => {
+        const br = document.createElement('br');
+        const extra = document.createTextNode('Second line.');
+        p.append(br, extra);
+        const range = document.createRange();
+        range.setStart(p.firstChild, 0);
+        const content = p.closest('.message-content');
+        range.setEndAfter(content);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const data = window.app.chatArea.getAssistantSelectionData();
+        const result = data && content.contains(data.quoteRange.endContainer) && data.sourceText.includes('Second line.');
+        selection.removeAllRanges();
+        br.remove();
+        extra.remove();
+        return result;
+    });
+    assert.equal(richSelection, true);
     const message = page.locator('.message-assistant .message-content p').filter({ hasText: quote }).first();
     const chip = page.locator('.annotation-chip');
     async function annotate(comment, source = message, checkScrolling = false, finish = 'enter') {
@@ -103,6 +139,24 @@ try {
     }));
     const idleChip = await chipAppearance();
     await chip.hover();
+    const preview = page.getByRole('dialog', { name: 'Annotations', exact: true });
+    await preview.waitFor();
+    assert.equal(await preview.locator('.annotation-item-quote').innerText(), quote);
+    assert.equal(await composer.evaluate(el => document.activeElement === el), true);
+    assert.deepEqual(await highlightedQuote(), []);
+    await preview.locator('.annotation-edit').hover();
+    await page.waitForTimeout(350);
+    assert.equal(await chip.getAttribute('aria-expanded'), 'true');
+    await page.mouse.move(1, 1);
+    await preview.waitFor({ state: 'hidden' });
+    await chip.hover();
+    await chip.click();
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(350);
+    assert.equal(await chip.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+    await chip.hover();
     assert.deepEqual(await chipAppearance(), idleChip);
     await removeDraft.hover();
     assert.equal((await removeDraft.locator('svg').boundingBox()).width, 14);
@@ -180,6 +234,18 @@ try {
     }
     const first = await checkSentTurn('Explain this');
     assert.equal(await first.locator('li p').innerText(), 'Keep this comment');
+    const crossesTurns = await message.evaluate(start => {
+        const range = document.createRange();
+        range.setStart(start.firstChild, 0);
+        range.setEndAfter(document.querySelector('.sent-annotations'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const eligible = Boolean(window.app.chatArea.getAssistantSelectionData());
+        selection.removeAllRanges();
+        return eligible;
+    });
+    assert.equal(crossesTurns, false);
     await annotate('Only the annotation');
     await script([{ kind: 'ok', text: quote + '\n\nHere is another thought.' }]);
     await page.locator('#send-btn').click();
