@@ -1,3 +1,4 @@
+import { prepareLegacyPdfText } from '../services/pdfText.js';
 import { ticketTierPolicyEnabled, accessCoversModel, mergeTicketAccessHistory } from '../services/inference/ticketTierAccess.js';
 import { trackFeatureUsage } from '../services/featureUsage.js';
 import { STILL_WORKING_DELAY_MS } from '../services/streamSegments.js';
@@ -1513,7 +1514,8 @@ export default class CouncilController {
         hasRetriedAfterCredit = false,
         streamTarget = null
     }) {
-        const processedMessages = this.app.processMessagesWithFiles(sanitizedMessages, entry.id, session.id);
+        const prepared = await prepareLegacyPdfText(sanitizedMessages, session, { signal: abortController?.signal });
+        const processedMessages = this.app.processMessagesWithFiles(prepared, entry.id, session.id);
         return this.sendLaneMessagesCompletion({
             session,
             entry,

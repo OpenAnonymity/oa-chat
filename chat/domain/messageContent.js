@@ -1,3 +1,5 @@
+import { isPdfAttachment, needsOriginalPdf, pdfDocumentText } from './pdfContent.js';
+
 const DEFAULT_MAX_ATTACHED_IMAGES = 2;
 
 function decodeBase64(base64Data) {
@@ -60,6 +62,8 @@ export function processMessagesForApi(messages, currentModelId, options = {}) {
 
     const lastUserIndex = filteredMessages.map(m => m.role).lastIndexOf('user');
 
+    const originalPdf = needsOriginalPdf(filteredMessages, options.pdfQuestion);
+
     for (let i = 0; i < filteredMessages.length; i += 1) {
         const msg = filteredMessages[i];
         const isLastUserMessage = i === lastUserIndex;
@@ -88,7 +92,9 @@ export function processMessagesForApi(messages, currentModelId, options = {}) {
                 msg.files.forEach(file => {
                     const isText = file.detectedType === 'text';
                     const isDocx = file.detectedType === 'docx';
-                    if (isText || isDocx) {
+                    if (isPdfAttachment(file) && file.pdfText && !originalPdf) {
+                        textContent += `\n\n${pdfDocumentText(file.name, file.pdfText)}`;
+                    } else if (isText || isDocx) {
                         try {
                             const decodedContent = isDocx
                                 ? (file.extractedText || '[Word document text unavailable. Please re-attach this file.]')

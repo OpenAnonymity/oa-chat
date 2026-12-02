@@ -1,3 +1,4 @@
+import { isPdfAttachment } from '../domain/pdfContent.js';
 /**
  * Message Templates Module
  * Provides pure HTML template functions and shared class constants for message rendering.
@@ -622,6 +623,8 @@ const USER_MESSAGE_COLLAPSE_THRESHOLD = 560;
  */
 function buildUserMessage(message, options = {}) {
     const fileAttachments = buildFileAttachments(message.files);
+    const pdfSessionAttribute = message.sessionId && !message.isLocalOnly && Array.isArray(message.files) && message.files.some(isPdfAttachment)
+        ? ` data-pdf-session="${escapeHtmlAttribute(message.sessionId)}"` : '';
     const { isEditing = false } = options;
 
     // If in edit mode, show the edit form instead of the static message
@@ -651,7 +654,7 @@ function buildUserMessage(message, options = {}) {
                                     </button>
         ` : '';
         return `
-            <div class="${CLASSES.userWrapper}" data-message-id="${safeMessageId}"${getRawContentAttribute(message.content)}>
+            <div class="${CLASSES.userWrapper}"${pdfSessionAttribute} data-message-id="${safeMessageId}"${getRawContentAttribute(message.content)}>
                 <div class="${CLASSES.userGroup}">
                     <div class="edit-prompt-form w-full">
                         <div class="edit-prompt-input-card rounded-lg border border-border bg-background p-1.5 shadow-sm">
@@ -761,7 +764,7 @@ function buildUserMessage(message, options = {}) {
 
     // Normal display mode with action buttons (shown on hover)
     return `
-        <div class="${CLASSES.userWrapper}" data-message-id="${message.id}"${getRawContentAttribute(message.content)}>
+        <div class="${CLASSES.userWrapper}"${pdfSessionAttribute} data-message-id="${message.id}"${getRawContentAttribute(message.content)}>
             <div class="${CLASSES.userGroup}">
                 <div class="${CLASSES.userBubble} ${scrubberTogglableClass} ${heightLockedClass}" style="${lockedHeightStyle}">
                     <div class="${CLASSES.userContent} ${collapsibleClass}">
@@ -2401,7 +2404,7 @@ function buildAssistantMessage(message, helpers, providerName, modelName, option
  * @param {string} providerName - Provider name (e.g., "OpenAI", "Anthropic")
  * @returns {string} HTML string
  */
-function buildTypingIndicator(id, providerName, modelName, timestamp, phase = 'requesting-key', progress = null, sessionId = '') {
+function buildTypingIndicator(id, providerName, modelName, timestamp, phase = 'requesting-key', progress = null, sessionId = '', { pdfPreview = false } = {}) {
     const isCouncil = providerName === 'LLM Council'
         || modelName === 'LLM Council'
         || providerName === 'Council'
@@ -2419,7 +2422,7 @@ function buildTypingIndicator(id, providerName, modelName, timestamp, phase = 'r
         ? `<span data-assistant-model-name class="${CLASSES.assistantModelName}" style="font-size: 0.7rem;">${escapeHtml(displayModelName)}</span>`
         : '';
     return `
-        <div id="${id}" class="typing-indicator ${CLASSES.typingWrapper}" data-provider-name="${escapeHtmlAttribute(providerName)}" data-phase="${escapeHtmlAttribute(normalizePendingPhase(phase))}"${sessionId ? ` data-pending-session-id="${escapeHtmlAttribute(sessionId)}"` : ''}>
+        <div id="${id}" class="${pdfPreview ? 'pdf-preparation-indicator' : 'typing-indicator'} ${CLASSES.typingWrapper}"${pdfPreview ? ' role="status"' : ''} data-provider-name="${escapeHtmlAttribute(providerName)}" data-phase="${escapeHtmlAttribute(normalizePendingPhase(phase))}"${sessionId ? ` data-pending-session-id="${escapeHtmlAttribute(sessionId)}"` : ''}>
             <div class="${CLASSES.assistantGroup}">
                 <div class="${CLASSES.assistantHeader}" data-assistant-header>
                     <div data-assistant-model-icon class="flex items-center justify-center w-6 h-6 flex-shrink-0 rounded-full border border-border/50 shadow ${bgClass} p-0.5">

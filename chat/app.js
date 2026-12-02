@@ -1,3 +1,5 @@
+import { isPdfAttachment, needsOriginalPdf } from './domain/pdfContent.js';
+import { extractPdfText, prepareLegacyPdfText } from './services/pdfText.js';
 import { ticketTierPolicyEnabled, findTierAccess, mergeTicketAccessHistory } from './services/inference/ticketTierAccess.js';
 import { STILL_WORKING_DELAY_MS } from './services/streamSegments.js';
 import { isPhoneAppLayout } from './ui/phoneAppLayout.js';
@@ -1984,7 +1986,7 @@ class ChatApp {
      * paused so long responses do not pull the viewport downward.
      * @param {string} messageId
      */
-    startPromptSlideUpEffect(messageId) {
+    startPromptSlideUpEffect(messageId, { persist = true } = {}) {
         const sessionId = this.state.currentSessionId;
         if (!sessionId || !messageId) return;
 
@@ -1994,7 +1996,7 @@ class ChatApp {
         if (this.activePromptScroll && this.activePromptScroll.sessionId !== sessionId) {
             this.clearPromptSlideUpEffect();
         }
-        this.setPromptSlideUpAnchor(sessionId, messageId);
+        if (persist) this.setPromptSlideUpAnchor(sessionId, messageId);
         this.activePromptScroll = {
             sessionId,
             messageId,
@@ -6194,7 +6196,7 @@ class ChatApp {
             : {};
 
         const message = {
-            id: this.generateId(),
+            id: metadata.id ?? this.generateId(),
             sessionId: session.id,
             role,
             content,
@@ -7370,10 +7372,10 @@ class ChatApp {
      * @param {string} currentModelId - The model ID for the current request
      * @returns {Array} Processed messages with multimodal content
      */
-    processMessagesWithFiles(messages, currentModelId, sessionId = this.state?.currentSessionId) {
+    processMessagesWithFiles(messages, currentModelId, sessionId = this.state?.currentSessionId, pdfQuestion) {
         const apiOverrideContent = this.getMemoryApiOverrideContent(sessionId);
         return processMessagesForApi(messages, currentModelId, {
-            apiOverrideContent,
+            apiOverrideContent, pdfQuestion,
             onTextFileDecodeError: (error, file) => {
                 console.error('Failed to decode text file:', file.name, error);
             }
@@ -7683,7 +7685,7 @@ class ChatApp {
                 // Get AI response from inference backend with streaming
                 const messages = await chatDB.getSessionMessages(session.id);
                 const filteredMessages = messages.filter(msg => !msg.isLocalOnly);
-                const sanitizedMessages = this.sanitizeMessagesForApi(filteredMessages);
+                const sanitizedMessages = this.sanitizeMessagesForApi(await prepareLegacyPdfText(filteredMessages, session, { signal: abortController.signal }));
                 const hasScrubberContext = this.hasScrubberContext(filteredMessages);
                 let scrubberOriginalPrompt = null;
                 let scrubberRedactedPrompt = null;
@@ -8332,8 +8334,25 @@ class ChatApp {
             consumeComposer: options.consumeComposer !== false,
             accepted: false
         };
+        const clearPdfIndicator = () => this.removeTypingIndicator(`typing-pdf-${submission.pdfPreview.id}`);
         this.sendSubmissionsInFlight.set(submissionKey, submission);
         try {
+            // The rendered transcript already identifies its PDF attachments.
+            // Looking them up in storage here would delay the follow-up bubble.
+            const pdfFollowUp = sessionId && options.rawContent === undefined &&
+                this.elements.messagesContainer?.querySelector?.(':scope > [data-pdf-session]')?.dataset.pdfSession === sessionId;
+            if ((pdfFollowUp || files.some(isPdfAttachment)) && this.chatArea && this.isViewingSession(sessionId)) {
+                submission.pdfPreview = { id: this.generateId(), role: 'user', model: submission.model,
+                    content: rawContent.trim(), files: files.map(({ name, type, size }) => ({ name, type, size })) };
+                submission.controller.signal.addEventListener('abort', clearPdfIndicator, { once: true });
+                if (submission.consumeComposer && options.rawContent === undefined && options.files === undefined) {
+                    submission.pdfDraft = this.buildCurrentChatbarState();
+                    this.applyChatbarState(null);
+                    dismissSubmittedPhoneKeyboard(this.elements.messageInput);
+                    this.resetMessageInputLayout({ resetScroll: true });
+                }
+                await this.showPendingPdfPrompt(sessionId);
+            }
             // A restored off preference needs no asynchronous preflight. Keep
             // send/Stop ownership synchronous until captured work starts.
             if (!zeroDataRetention.isReady() || zeroDataRetention.isEnabled()) {
@@ -8355,14 +8374,74 @@ class ChatApp {
             if (this.sendSubmissionsInFlight.get(submissionKey) === submission) {
                 this.sendSubmissionsInFlight.delete(submissionKey);
             }
+            if (submission.pdfPreview) {
+                submission.controller.signal.removeEventListener('abort', clearPdfIndicator);
+                clearPdfIndicator();
+            }
+            if (submission.pdfDraft && !submission.accepted) this.restorePendingPdfDraft(submission);
             this.updateInputState();
+            // A rejected or stopped preflight removes its temporary transcript row.
+            // Repaint from storage only if this chat still displays its preview.
+            if (submission.pdfPreview && this.isViewingSession(submission.sessionId) &&
+                this.elements.messagesContainer.querySelector(`[data-message-id="${submission.pdfPreview.id}"][inert]`)) {
+                if (this.activePromptScroll?.messageId === submission.pdfPreview.id) this.detachPromptSlideUpEffect();
+                await this.renderMessages();
+            }
+        }
+    }
+
+    restorePendingPdfDraft(submission) {
+        const { sessionId, generation, pdfDraft } = submission;
+        if (this.isDeletingAllChats || this.historyDeletionInProgress || this.isSessionDeleted(sessionId)) return;
+        // A switch selects its target before loading that chat's composer.
+        const loadingComposer = this.sessionSwitchInFlight?.targetSessionId === sessionId && Boolean(sessionId);
+        const visible = !loadingComposer && this.isViewingSession(sessionId)
+            && (sessionId != null || generation === this.sessionNavigationGeneration);
+        if (!visible && (!sessionId || !this.state.sessionsById.has(sessionId))) return;
+        const current = visible ? this.buildCurrentChatbarState() : this.sessionChatbarStates.get(sessionId);
+        const restored = { ...pdfDraft,
+            text: [pdfDraft.text, current?.text].filter(Boolean).join('\n\n'),
+            uploadedFiles: [...pdfDraft.uploadedFiles, ...(current?.uploadedFiles || [])],
+            fileUndoStack: [...pdfDraft.fileUndoStack, ...(current?.fileUndoStack || [])],
+            scrubberPending: current?.text ? current.scrubberPending : pdfDraft.scrubberPending };
+        if (visible) this.applyChatbarState(restored);
+        else this.sessionChatbarStates.set(sessionId, restored);
+    }
+
+    async showPendingPdfPrompt(sessionId) {
+        const pending = this.getPendingSend(sessionId);
+        const preview = pending?.pdfPreview;
+        if (!preview || pending.pdfPrepared || pending.controller.signal.aborted ||
+            !this.chatArea || !this.isViewingSession(sessionId)) return;
+        const container = this.elements.messagesContainer;
+        const selector = `[data-message-id="${preview.id}"]`;
+        if (!pending.accepted && !container.querySelector(selector)) {
+            await this.chatArea.appendMessage(preview, { pendingPdf: true });
+            if (!this.isViewingSession(sessionId) || pending.controller.signal.aborted) return;
+            const row = container.querySelector(selector);
+            if (row && !pending.accepted) {
+                row.inert = true;
+                this.startPromptSlideUpEffect(preview.id, { persist: false });
+            }
+        }
+        if (container.querySelector(selector) && !container.querySelector(`#typing-pdf-${preview.id}`)) {
+            this.showTypingIndicator(preview.model, 'preparing-pdf', preview.id);
         }
     }
 
     async validateCapturedInput(session, submission, content) {
         const history = await chatDB.getSessionMessages(session.id);
         const model = this.getModelsForSession(session).find(entry => entry.name === submission.model || entry.id === submission.model) || {};
-        validateConversationInput([...history.filter(message => !message.isLocalOnly), { role: 'user', content }], model, submission.files, model.id || submission.model);
+        const messages = [...history.filter(message => !message.isLocalOnly), { role: 'user', content }];
+        const original = needsOriginalPdf(messages);
+        const prepared = await prepareLegacyPdfText(messages, session, { signal: submission.controller.signal });
+        const files = [];
+        for (const file of submission.files) {
+            const pdfText = !original && isPdfAttachment(file) ? await extractPdfText(file, submission.controller.signal) : null;
+            if (pdfText) (prepared.at(-1).files ||= []).push({ name: file.name, detectedType: 'pdf', pdfText });
+            else files.push(file);
+        }
+        validateConversationInput(prepared, model, files, model.id || submission.model);
     }
 
     async sendCapturedMessage(submission) {
@@ -8491,11 +8570,12 @@ class ChatApp {
             const metadata = { model: submission.model || session.model, extra: {
                 reasoningEnabled: submission.reasoningEnabled, reasoningEffort: submission.reasoningEffort,
                 memoryMode: Boolean(submission.memoryFeatureEnabled && submission.memoryMode) } };
+            if (submission.pdfPreview) metadata.id = submission.pdfPreview.id;
             if (hasFiles) {
                 // The files' bytes are saved with the message before decoding, so
                 // a reload or failed conversion keeps them retryable. Bytes, not
                 // File objects: iPhone Safari can refuse to store a picked File.
-                metadata.files = currentFiles.map(file => ({ name: file.name, type: file.type, size: file.size }));
+                metadata.files = submission.pdfPreview?.files ?? currentFiles.map(({ name, type, size }) => ({ name, type, size }));
                 metadata.extra.pendingFileObjects = await toStorableFiles(currentFiles);
             }
             if (searchEnabled) {
@@ -8515,7 +8595,7 @@ class ChatApp {
                 submission.accepted = true;
                 submission.messageId = message.id;
                 if (this.isViewingSession(session.id)) this.announceChatOperation('Message accepted.');
-                if (submission.consumeComposer && this.isViewingSession(session.id)) {
+                if (submission.consumeComposer && !submission.pdfDraft && this.isViewingSession(session.id)) {
                     if (this.elements.messageInput.value === rawContent) {
                         this.elements.messageInput.value = '';
                         dismissSubmittedPhoneKeyboard(this.elements.messageInput);
@@ -8537,13 +8617,22 @@ class ChatApp {
                 });
             }
 
-            if (hasFiles) await this.ensureMessageFileMetadata(userMessage, currentFiles);
-            this.throwIfAborted(abortController.signal);
-
-            // Auto-scroll remains paused while the response streams.
-            if (userMessage && userMessage.id && this.isViewingSession(session.id)) {
-                this.startPromptSlideUpEffect(userMessage.id);
+            // Position the saved prompt before attachment conversion can wait
+            // on PDF.js. A visible preview already started the same movement.
+            if (userMessage?.id && this.isViewingSession(session.id)) {
+                if (submission.pdfPreview && this.activePromptScroll?.messageId === userMessage.id) {
+                    this.setPromptSlideUpAnchor(session.id, userMessage.id);
+                } else {
+                    this.startPromptSlideUpEffect(userMessage.id);
+                }
             }
+
+            if (hasFiles) await this.ensureMessageFileMetadata(userMessage, currentFiles);
+            if (submission.pdfPreview) {
+                submission.pdfPrepared = true;
+                if (this.isViewingSession(session.id)) this.updateInputState();
+            }
+            this.throwIfAborted(abortController.signal);
 
             if (submission.memoryFeatureEnabled && submission.memoryMode && content && userMessage) {
                 const memoryMessages = await chatDB.getSessionMessages(session.id);
@@ -8581,7 +8670,7 @@ class ChatApp {
 
             const typingModelName = this.normalizeModelName(submission.model || session.model) || submission.model || session.model || this.inferenceService.getDefaultModelName(session);
             let typingId = this.isViewingSession(session.id)
-                ? this.showTypingIndicator(typingModelName, initialPendingPhase)
+                ? this.showTypingIndicator(typingModelName, initialPendingPhase, submission.pdfPreview?.id)
                 : null;
 
             // Persist the turn before any key request or network work. Local-only
@@ -8713,7 +8802,7 @@ class ChatApp {
                 // Get AI response from inference backend with streaming
                 const messages = await chatDB.getSessionMessages(session.id);
                 const filteredMessages = messages.filter(msg => !msg.isLocalOnly);
-                const sanitizedMessages = this.sanitizeMessagesForApi(filteredMessages);
+                const sanitizedMessages = this.sanitizeMessagesForApi(await prepareLegacyPdfText(filteredMessages, session, { signal: abortController.signal }));
                 const hasScrubberContext = this.hasScrubberContext(filteredMessages);
                 const scrubberMetadata = this.createAssistantScrubberMetadata({
                     originalPrompt: scrubberOriginalPrompt,
@@ -9205,7 +9294,7 @@ class ChatApp {
      * @param {string} modelName - Display name of the model that's "typing"
      * @returns {string} ID of the typing indicator element
      */
-    showTypingIndicator(modelName, phase = 'requesting-key') {
+    showTypingIndicator(modelName, phase = 'requesting-key', pdfPreviewId = null) {
         const model = this.state.models.find(m => m.name === modelName || m.id === modelName);
         const specialProviderName = ['LLM Council', 'Council', 'Compare', 'Parallel'].includes(modelName)
             ? modelName
@@ -9213,13 +9302,20 @@ class ChatApp {
         const providerName = specialProviderName || (model?.provider
             ? resolveProvider(model.provider).displayName
             : resolveProviderFromModelReference(modelName).displayName);
-        const id = 'typing-' + Date.now();
+        const preparingPdf = phase === 'preparing-pdf';
+        const id = preparingPdf ? `typing-pdf-${pdfPreviewId}` : 'typing-' + Date.now();
         const timestamp = Date.now();
-        const sessionId = this.getCurrentSession()?.id || '';
-        const typingHtml = this.ui.buildTypingIndicator(id, providerName, modelName, timestamp, phase, this.getSessionPendingProgress?.(sessionId) || null, sessionId);
-        this.elements.messagesContainer.insertAdjacentHTML('beforeend', typingHtml);
+        const session = this.getCurrentSession();
+        const sessionId = session?.id || '';
+        const displayPhase = preparingPdf ? this.resolvePendingPhaseForSession(session) : phase;
+        const typingHtml = this.ui.buildTypingIndicator(id, providerName, modelName, timestamp, displayPhase,
+            this.getSessionPendingProgress?.(sessionId) || null, sessionId, { pdfPreview: preparingPdf });
+        const container = this.elements.messagesContainer;
+        const previous = !preparingPdf && pdfPreviewId && container.querySelector(`#typing-pdf-${pdfPreviewId}`);
+        if (previous) previous.outerHTML = typingHtml;
+        else container.insertAdjacentHTML('beforeend', typingHtml);
         this.updateActivePromptScrollSpacer();
-        if (this.shouldAutoScrollChat()) {
+        if (!preparingPdf && this.shouldAutoScrollChat()) {
             this.scrollToBottom(true);
         }
         return id;
@@ -9486,8 +9582,8 @@ class ChatApp {
         const messages = await chatDB.getSessionMessages(session.id);
         const filteredMessages = messages.filter(msg => !msg.isLocalOnly);
         const conversationMessages = this.getQuickAskConversationMessages(filteredMessages, quickAskModel);
-        const sanitizedMessages = this.sanitizeMessagesForApi(conversationMessages);
-        const processedMessages = this.processMessagesWithFiles(sanitizedMessages, modelId, session.id);
+        const sanitizedMessages = this.sanitizeMessagesForApi(await prepareLegacyPdfText(conversationMessages, session, { question, signal: abortController.signal }));
+        const processedMessages = this.processMessagesWithFiles(sanitizedMessages, modelId, session.id, question);
         const quickAskMessages = buildQuickAskMessages(processedMessages, selectedText);
         if (this.getSessionStreamingState(session.id).isStreaming) {
             throw new Error('Quick ask is unavailable while this chat is streaming.');
@@ -9777,6 +9873,7 @@ class ChatApp {
                 dataUrl,
                 detectedType
             };
+            if (detectedType === 'pdf') metadata.pdfText = await extractPdfText(file);
             if (detectedType === 'docx') {
                 metadata.extractedText = await extractDocxText(file);
             }
@@ -12140,7 +12237,7 @@ class ChatApp {
             // Change button style to indicate stop
             this.elements.sendBtn.classList.add('bg-destructive', 'hover:bg-destructive/90', 'text-destructive-foreground');
             this.elements.sendBtn.classList.remove('bg-primary', 'hover:bg-primary/90', 'text-primary-foreground');
-            this.elements.messageInput.placeholder = "Waiting for response...";
+            this.elements.messageInput.placeholder = 'Waiting for response...';
         } else {
             // Restore send icon
             renderSendVisual('idle', `

@@ -8192,3 +8192,13 @@ their existing dimensions.
 ## Tier-aware ticket access production candidate (2026-11-04)
 
 See [TICKET_TIER_ACCESS.md](TICKET_TIER_ACCESS.md). No picker/UI change. Fresh full-price keys on an uncovered upgrade; reuse equal/cheaper access and retained purchases, with cross-tab locking and verifier retirement. Activation requires the corresponding org/station policy rollout. This production-based candidate excludes the staging request-timing experiment.
+
+### Local PDF text for chat attachments
+
+The web client keeps the original PDF and, for new uploads, its readable text in the same local message. Ordinary questions send the page-labelled text. A question referring to figures, tables, layout or other visual details sends the original through the existing PDF route. Quick Ask uses its selected passage for that decision. Routing uses the user's wording before attachment text or Memory is appended.
+
+PDF.js runs on-device. An unreadable or sparsely labelled page, an image-dominant page, invisible OCR text, or an extraction limit falls back to the whole original. Text still counts toward the model's context limit. Older messages derive text when used, with a small per-session in-memory cache. Shares carry the original and recipients derive their own text. The attachment preview always uses the saved original.
+
+The self-hosted Mozilla PDF.js legacy browser and worker modules in `chat/vendor/pdfjs-6.5.438/` come from the Apache-2.0 `pdfjs-dist@6.5.438` npm distribution. The shipped license is alongside them. The browser regression fixture is `test-browser/pdf-attachments.html`.
+
+Sending a PDF moves the text and attachment out of the composer and into a temporary prompt bubble immediately, including before the first chat is created. Follow-ups in a rendered PDF chat use the same immediate bubble. The saved attachment row identifies its session before the history read, including after reopening a chat. File and context validation still finish before inference. The reply area uses the normal pending label as soon as the prompt appears. A fresh ticket session shows “Requesting ephemeral key” through local PDF preparation and key acquisition. A session with ready access shows “Waiting for response”. A rejected or stopped send restores the draft to its own chat, preserving additional text and files entered during preparation. The browser gives the saved message the same ID after preflight succeeds. Stopping or failing preflight removes the temporary bubble and leaves the draft and attachments available. The staging browser suite exercises these transitions in `test-faults/pdf-send-preview.mjs`.

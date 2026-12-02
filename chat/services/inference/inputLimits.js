@@ -1,3 +1,4 @@
+import { isPdfAttachment, needsOriginalPdf, pdfDocumentText } from '../../domain/pdfContent.js';
 import { getSystemPrompt } from './systemPrompt.js';
 import { inferenceError } from './reliability.js';
 
@@ -12,6 +13,7 @@ export function validateInferenceInput(messages, model = {}, files = []) {
         bytes += new TextEncoder().encode(value).byteLength;
         if (bytes > MAX_INFERENCE_BYTES) throw inferenceError('INFERENCE_INPUT_TOO_LARGE', 'This conversation exceeds OA’s 32 MB request limit. Start a shorter chat or remove attachments.');
     };
+    const originalPdf = needsOriginalPdf(messages || []);
     for (const message of messages || []) {
         const content = message.content;
         if (typeof content === 'string') { count(content); textChars += content.length; }
@@ -23,6 +25,12 @@ export function validateInferenceInput(messages, model = {}, files = []) {
         }
         // Preflight also accepts persisted messages before multimodal conversion.
         for (const file of message.files || []) {
+            if (isPdfAttachment(file) && !originalPdf && file.pdfText) {
+                const text = pdfDocumentText(file.name, file.pdfText);
+                count(text);
+                textChars += text.length;
+                continue;
+            }
             count(file.extractedText || file.dataUrl);
             if (file.detectedType === 'text') textChars += Math.floor((file.dataUrl?.length || 0) * 0.75);
             if (file.extractedText) textChars += file.extractedText.length;

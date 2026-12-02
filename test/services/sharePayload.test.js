@@ -99,3 +99,11 @@ test('Council shares exclude lane credentials and wallet state', () => {
     assert.equal('councilAccess' in payload.session, false);
     assert.equal('inferenceTickets' in payload.session, false);
 });
+
+test('shares keep original PDF bytes and omit the local text cache', () => {
+    const file = { name: 'report.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,YQ==', pdfText: 'cache' };
+    const payload = buildBaseSharePayload({}, [{ role: 'user', files: [file] }]);
+    assert.equal(payload.messages[0].files[0].dataUrl, file.dataUrl);
+    assert.equal('pdfText' in payload.messages[0].files[0], false);
+    assert.equal(file.pdfText, 'cache');
+});

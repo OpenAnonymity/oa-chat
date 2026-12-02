@@ -1,3 +1,4 @@
+import { withoutPdfTextCache } from '../../domain/pdfContent.js';
 import { registerChatHistoryImporter } from '../chatHistoryImportRegistry.js';
 
 /**
@@ -66,7 +67,7 @@ function normalizeOaExport(data) {
             reasoning: msg.reasoning || null,
             reasoningDuration: msg.reasoningDuration || null,
             citations: msg.citations || null,
-            files: msg.files || null,
+            files: withoutPdfTextCache(msg.files) || null,
             hasText: Boolean(msg.content && msg.content.trim()),
             hasMedia: Boolean(msg.files && msg.files.length > 0)
         }));

@@ -1857,6 +1857,10 @@ export default class ChatArea {
         const hasEmptyState = messagesContainer.querySelector('.welcome-landing') !== null;
 
         if (!session) {
+            if (this.app.getPendingSend?.(null)?.pdfPreview) {
+                await this.app.showPendingPdfPrompt?.(null);
+                return;
+            }
             if (this.app.restoringInitialConversation) return;
             if (!hasEmptyState) {
                 messagesContainer.innerHTML = buildEmptyState();
@@ -1880,11 +1884,14 @@ export default class ChatArea {
         this.app.updateCouncilLayoutMode?.(session, messages);
 
         if (messages.length === 0) {
+            const preview = this.app.getPendingSend?.(session.id)?.pdfPreview;
+            if (preview && messagesContainer.querySelector(`[data-message-id="${preview.id}"]`)) return;
             if (!hasEmptyState) {
                 this.app.detachStalePromptSlideUpEffect?.();
                 messagesContainer.innerHTML = buildEmptyState();
             }
             this.attachDownloadHandler();
+            await this.app.showPendingPdfPrompt?.(session.id);
             return;
         }
 
@@ -1978,7 +1985,9 @@ export default class ChatArea {
         // If session is streaming but no assistant message exists yet (message not saved to DB),
         // show a typing indicator so the user knows a response is pending
         const lastMsg = messages[messages.length - 1];
-        const needsTypingIndicator = isSessionStreaming && (!lastMsg || lastMsg.role === 'user');
+        const pendingSend = this.app.getPendingSend?.(session.id);
+        const preparingPdf = pendingSend?.pdfPreview && !pendingSend.pdfPrepared;
+        const needsTypingIndicator = isSessionStreaming && !preparingPdf && (!lastMsg || lastMsg.role === 'user');
         if (needsTypingIndicator) {
             // Get provider from session model for the typing indicator
             const sessionModel = this.app.state.models?.find(m => m.name === session.model || m.id === session.model);
@@ -2094,6 +2103,7 @@ export default class ChatArea {
             this.initializeEditForm();
         }
         syncAllScrollFades(messagesContainer, '.reasoning-body[data-open="true"] > .reasoning-content');
+        await this.app.showPendingPdfPrompt?.(session.id);
     }
 
     /**
@@ -3322,11 +3332,11 @@ export default class ChatArea {
      * If the message already exists in DOM (e.g., from streamingPending placeholder), replaces it.
      * @param {Object} message - The message object to append
      */
-    async appendMessage(message) {
+    async appendMessage(message, { pendingPdf = false } = {}) {
         const messagesContainer = this.app.elements.messagesContainer;
         const session = this.app.getCurrentSession();
 
-        if (!session) return;
+        if (!session && !pendingPdf) return;
 
         // Check if we need to clear the empty state
         const emptyState = messagesContainer.querySelector('.text-center.text-muted-foreground');
@@ -3341,7 +3351,7 @@ export default class ChatArea {
             formatTime: this.app.formatTime.bind(this.app)
         };
 
-        const messageHtml = buildMessageHTML(message, helpers, this.app.state.models, session.model);
+        const messageHtml = buildMessageHTML(message, helpers, this.app.state.models, session?.model ?? message.model);
 
         // Check if message already exists in DOM (e.g., from streamingPending placeholder)
         const existingMessageEl = messagesContainer.querySelector(`[data-message-id="${message.id}"]`);

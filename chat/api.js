@@ -1,3 +1,4 @@
+import { needsOriginalPdf } from './domain/pdfContent.js';
 import { getSystemPrompt } from './services/inference/systemPrompt.js';
 import { getErrorMessage } from './domain/errorMessage.js';
 import { isReportedModelId } from './domain/modelSelection.js';
@@ -686,18 +687,12 @@ export class OpenRouterAPI {
             ? { effort: normalizedReasoningEffort }
             : null;
 
-        // Check if there are PDF files
-        let hasPdfFiles = false;
-
         // Process files if provided
         let processedMessages = messages;
         if (files && files.length > 0) {
             try {
                 const { filesToMultimodalContent } = await import('./services/fileUtils.js');
-                const multimodalContent = await filesToMultimodalContent(files);
-
-                // Check if any files are PDFs
-                hasPdfFiles = files.some(file => file.type === 'application/pdf');
+                const multimodalContent = await filesToMultimodalContent(files, { originalPdf: needsOriginalPdf(messages) });
 
                 // Get the last user message
                 const lastUserMsg = messages[messages.length - 1];
@@ -1406,9 +1401,7 @@ export class OpenRouterAPI {
 
             // Add PDF plugin configuration if PDFs are present
             // Default to mistral-ocr as per OpenRouter documentation
-            if (hasPdfFiles || hasPdfContent(processedMessages)) {
-                applyPdfFileParserPlugin(requestBody, processedMessages);
-            }
+            applyPdfFileParserPlugin(requestBody, processedMessages);
 
             // Add reasoning parameter if enabled (OpenRouter unified reasoning API)
             // See: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens

@@ -1,3 +1,4 @@
+import { withoutPdfTextCache } from '../domain/pdfContent.js';
 import { normalizeMemoryRetrievalFailureReason } from './memoryRetrievalError.js';
 import {
     normalizeCouncilConfig,
@@ -28,7 +29,7 @@ export function buildBaseSharePayload(session, messages, options = {}) {
                 content: m.content,
                 timestamp: m.timestamp,
                 model: m.model,
-                files: m.files,
+                files: withoutPdfTextCache(m.files),
                 images: m.images,
                 reasoning: m.reasoning,
                 reasoningDuration: m.reasoningDuration,
