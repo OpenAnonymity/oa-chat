@@ -463,14 +463,14 @@ export default class ChatArea {
         });
 
         window.addEventListener('resize', () => {
-            this.hideQuickAskPopover();
+            this.repositionSelectionToolbar();
             this.syncQuickAskWindowToScroll();
         });
         this.app.elements.chatArea?.addEventListener('scroll', () => {
-            this.hideQuickAskPopover();
+            this.repositionSelectionToolbar();
             this.syncQuickAskWindowToScroll();
             this.annotations?.reposition();
-        }, { passive: true });
+        }, { passive: true, capture: true });
     }
 
     getAssistantSelectionData() {
@@ -671,6 +671,14 @@ export default class ChatArea {
 
     positionQuickAskPopover(popover, rect) {
         const margin = 8;
+        const viewport = this.app.elements.chatArea.getBoundingClientRect();
+        const topEdge = Math.max(0, viewport.top);
+        const bottomEdge = Math.min(window.innerHeight, viewport.bottom);
+        const offscreen = rect.bottom <= topEdge || rect.top >= bottomEdge ||
+            rect.right <= viewport.left || rect.left >= viewport.right;
+        popover.style.visibility = offscreen ? 'hidden' : '';
+        popover.setAttribute('aria-hidden', String(offscreen));
+        if (offscreen) return;
         const width = popover.offsetWidth || 160;
         const height = popover.offsetHeight || 36;
         const centerX = rect.left + (rect.width / 2);
@@ -678,14 +686,27 @@ export default class ChatArea {
             Math.max(margin, centerX - (width / 2)),
             window.innerWidth - width - margin
         );
-        const top = rect.top - height - margin > margin
+        const top = rect.top - height - margin > topEdge
             ? rect.top - height - margin
             : rect.bottom + margin;
 
         Object.assign(popover.style, {
             left: `${left}px`,
-            top: `${Math.min(Math.max(margin, top), window.innerHeight - height - margin)}px`
+            top: `${Math.max(topEdge, Math.min(top, bottomEdge - height - margin))}px`
         });
+    }
+
+    repositionSelectionToolbar() {
+        const { popover, selectionRange } = this.quickAsk;
+        if (!popover || popover.classList.contains('hidden')) return;
+        if (!selectionRange?.commonAncestorContainer.isConnected || selectionRange.collapsed) {
+            this.hideQuickAskPopover();
+            return;
+        }
+        const rect = selectionRange.getBoundingClientRect();
+        this.quickAsk.selectionRect = rect;
+        this.positionQuickAskPopover(popover, rect);
+        this.updateQuickAskLayerState();
     }
 
     hideQuickAskPopover() {
@@ -1038,7 +1059,7 @@ export default class ChatArea {
     }
 
     updateQuickAskLayerState() {
-        const popoverVisible = this.quickAsk.popover && !this.quickAsk.popover.classList.contains('hidden');
+        const popoverVisible = this.quickAsk.popover?.getAttribute('aria-hidden') === 'false';
         const windowVisible = this.quickAsk.window && !this.quickAsk.window.classList.contains('hidden');
         document.body.classList.toggle('quick-ask-layer-active', Boolean(popoverVisible || windowVisible));
     }

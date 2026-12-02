@@ -5533,9 +5533,11 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   inset; the pill's `overflow: hidden` rounds the outer corners) with a
   full-height hairline divider. Ask is unchanged (`.quick-ask-ask-btn`).
 - "Add to chat" (`ChatArea.addSelectionToChat` → `components/selectionAnnotations.js`)
-  opens a 320px comment field where the pill was ("Add an optional comment…",
-  OA's 28px arrow-up send button, fully rounded so the button is concentric).
-  Enter or the button adds the annotation, with or without a comment; Esc or
+  opens a multiline comment card anchored to the selection. The selection toolbar
+  follows its passage on scroll and reappears when the passage scrolls back into
+  view. The card wraps and grows with its text. The source remains highlighted
+  while editing in browsers with CSS Custom Highlights. Shift+Enter adds a line.
+  Enter or the checkmark saves the annotation, with or without a comment; Esc or
   a click elsewhere cancels. Nothing is sent yet.
 - Passages stay unmarked while drafting. Opening a one-note chip or selecting
   a note scrolls to its source and highlights the range for three seconds.

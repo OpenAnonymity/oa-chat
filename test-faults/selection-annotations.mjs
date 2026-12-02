@@ -6,12 +6,13 @@ try {
     const { page } = await openChat(stack.browser);
     const quote = 'A passage to annotate.';
     const secondQuote = 'Another passage.';
-    await script([{ kind: 'ok', text: quote + '\n\n' + secondQuote }]);
+    const paragraphs = Array(35).fill('A paragraph for scrolling.').join('\n\n');
+    await script([{ kind: 'ok', text: [paragraphs, quote, secondQuote, paragraphs].join('\n\n') }]);
     await send(page, 'Give me a passage.');
     await settled(page);
     const message = page.locator('.message-assistant .message-content p').filter({ hasText: quote }).first();
     const chip = page.locator('.annotation-chip');
-    async function annotate(comment, source = message) {
+    async function annotate(comment, source = message, checkScrolling = false) {
         await source.scrollIntoViewIfNeeded();
         const bounds = await source.evaluate(el => {
             const range = document.createRange();
@@ -23,16 +24,42 @@ try {
         await page.mouse.down();
         await page.mouse.move(bounds.right, bounds.y, { steps: 12 });
         await page.mouse.up();
-        await page.locator('.quick-ask-add-btn').click();
+        const add = page.locator('.quick-ask-add-btn');
+        const scroller = page.locator('#chat-area');
+        if (checkScrolling) {
+            await add.waitFor();
+            const initial = await scroller.evaluate(el => el.scrollTop);
+            const before = await add.boundingBox();
+            await scroller.evaluate(el => el.scrollBy(0, 32));
+            await page.waitForFunction(y => Math.abs(document.querySelector('.quick-ask-add-btn').getBoundingClientRect().y - y + 32) < 2, before.y);
+            await scroller.evaluate(el => el.scrollTo(0, 0));
+            await add.waitFor({ state: 'hidden' });
+            await scroller.evaluate((el, y) => el.scrollTo(0, y), initial);
+            await add.waitFor();
+        }
+        await add.click();
         const input = page.getByRole('textbox', { name: 'Optional comment' });
         await input.fill(comment);
-        await input.press('Enter');
+        if (checkScrolling) {
+            await input.press('Shift+Enter');
+            await input.pressSequentially('Second line');
+            assert.equal(await input.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true);
+            await scroller.evaluate(el => el.scrollBy(0, 48));
+            assert.equal(await input.inputValue(), comment + '\nSecond line');
+            assert.deepEqual(await highlightedQuote(), [quote]);
+            await page.getByRole('button', { name: 'Save annotation' }).click();
+            await chip.click();
+            assert.equal(await page.locator('.annotation-item-comment').innerText(), comment + '\nSecond line');
+            await page.keyboard.press('Escape');
+        } else {
+            await input.press('Enter');
+        }
         await chip.waitFor();
     }
     async function highlightedQuote() {
         return page.evaluate(() => [...(CSS.highlights.get('oa-annotation-active') || [])].map(r => r.toString()));
     }
-    await annotate('Discard this');
+    await annotate('A longer comment that wraps across several lines while the original passage stays selected.', message, true);
     assert.deepEqual(await highlightedQuote(), []);
     const composer = page.locator('#message-input');
     await composer.fill('Keep my draft');

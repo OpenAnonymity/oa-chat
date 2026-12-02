@@ -14,7 +14,7 @@ import { locateTextSpan } from '../domain/quickAsk.js';
 
 const ACTIVE_HIGHLIGHT = 'oa-annotation-active';
 
-const SEND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" /></svg>';
+const CHECK_ICON = '<svg fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" width="16" height="16" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4.5 4.5L19 7"/></svg>';
 
 const CLOSE_ICON = '<path stroke-linecap="round" d="m6 6 12 12M18 6 6 18"/>';
 const PENCIL_ICON = '<path stroke-linecap="round" stroke-linejoin="round" d="m15 5 4 4M3.5 20.5l4.9-1.1L20 7.8a2.8 2.8 0 0 0-4-4L4.5 15.4z"/>';
@@ -168,7 +168,6 @@ export default class SelectionAnnotations {
     edit(note) {
         this.toggleList(false);
         note.range = this.findRange(note);
-        this.highlight(note.range);
         this.openField({ mode: 'edit', note, fallbackAnchor: this.chipRow }, note.comment);
     }
 
@@ -215,12 +214,13 @@ export default class SelectionAnnotations {
         field.setAttribute('role', 'dialog');
         field.setAttribute('aria-label', 'Add to chat');
         field.innerHTML = `
-            <input type="text" class="annotation-field-input" placeholder="Add an optional comment…" aria-label="Optional comment" enterkeyhint="send" autocomplete="off" spellcheck="true">
-            <button type="button" class="annotation-field-send" aria-label="Add to chat">${SEND_ICON}</button>
+            <textarea rows="2" class="annotation-field-input" placeholder="Add an optional comment…" aria-label="Optional comment" autocomplete="off" spellcheck="true"></textarea>
+            <button type="button" class="annotation-field-send" aria-label="Save annotation" title="Save annotation">${CHECK_ICON}</button>
         `;
-        this.fieldInput = field.querySelector('input');
+        this.fieldInput = field.querySelector('textarea');
+        this.fieldInput.addEventListener('input', () => this.sizeField());
         this.fieldInput.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' && !event.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
                 this.commit();
             } else if (event.key === 'Escape') {
@@ -243,9 +243,12 @@ export default class SelectionAnnotations {
     bindListeners() {
         if (this.listenersBound) return;
         this.listenersBound = true;
+        // A touch pan begins with pointerdown but does not generate a click.
+        document.addEventListener('click', (event) => {
+            if (this.editing && !this.field?.contains(event.target)) this.cancel();
+        }, true);
         document.addEventListener('pointerdown', (event) => {
             const target = event.target;
-            if (this.editing && !this.field?.contains(target)) this.cancel();
             if (this.list?.dataset.state === 'open' && !this.list.contains(target) && !target.closest?.('.annotation-chip')) {
                 this.toggleList(false);
             }
@@ -255,7 +258,14 @@ export default class SelectionAnnotations {
             this.toggleList(false);
             this.chipRow?.querySelector('.annotation-chip')?.focus();
         });
-        window.addEventListener('resize', () => this.placeField());
+        window.addEventListener('resize', () => this.sizeField());
+    }
+
+    sizeField() {
+        if (!this.editing) return;
+        this.fieldInput.style.height = 'auto';
+        this.fieldInput.style.height = `${this.fieldInput.scrollHeight}px`;
+        this.placeField();
     }
 
     openField(editing, text = '') {
@@ -263,7 +273,8 @@ export default class SelectionAnnotations {
         this.editing = editing;
         this.fieldInput.value = text;
         this.fieldInput.placeholder = editing.mode === 'edit' ? 'Edit comment…' : 'Add an optional comment…';
-        this.placeField();
+        this.highlight(editing.note.range, { editing: true, scroll: editing.mode === 'edit' });
+        this.sizeField();
         field.dataset.state = 'open';
         this.fieldInput.focus({ preventScroll: true });
         this.fieldInput.setSelectionRange(text.length, text.length);
@@ -296,7 +307,7 @@ export default class SelectionAnnotations {
         const centerX = rect.left + rect.width / 2;
         const left = Math.min(Math.max(margin, centerX - width / 2), window.innerWidth - width - margin);
         const above = rect.top - height - margin > margin;
-        const top = above ? rect.top - height - margin : Math.min(rect.bottom + margin, window.innerHeight - height - margin);
+        const top = Math.min(above ? rect.top - height - margin : rect.bottom + margin, window.innerHeight - height - margin);
         field.style.setProperty('--annotation-origin', `${Math.round(centerX - left)}px ${above ? '100%' : '0%'}`);
         field.style.left = `${Math.round(left)}px`;
         field.style.top = `${Math.round(Math.max(margin, top))}px`;
@@ -338,25 +349,25 @@ export default class SelectionAnnotations {
         }
     }
 
-    highlight(range) {
+    highlight(range, { editing = false, scroll = true } = {}) {
         this.clearHighlight();
         if (!isLive(range)) return false;
         const area = this.app.elements.chatArea;
         const rect = range.getBoundingClientRect();
         const viewport = area.getBoundingClientRect();
-        if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+        if (scroll && (rect.top < viewport.top || rect.bottom > viewport.bottom)) {
             area.scrollBy({ top: rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2),
                 behavior: 'instant' });
         }
         if (globalThis.CSS?.highlights && typeof Highlight === 'function') {
             CSS.highlights.set(ACTIVE_HIGHLIGHT, new Highlight(range));
-        } else {
+        } else if (!editing) {
             const selection = window.getSelection();
             selection?.removeAllRanges();
             selection?.addRange(range);
             this.nativeRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
         }
-        this.highlightTimer = setTimeout(() => this.clearHighlight(), 3000);
+        if (!editing) this.highlightTimer = setTimeout(() => this.clearHighlight(), 3000);
         return true;
     }
 

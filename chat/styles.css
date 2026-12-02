@@ -1287,16 +1287,15 @@ html.switching-theme *::after {
 
 /* ---- "Add to chat" annotations (components/selectionAnnotations.js) ---- */
 
-/* Comment field: opens where the selection pill was. Fully rounded so the
-   28px send button (OA's composer send) sits concentric: 21px radius - 1px
-   border - 6px inset = 14px. */
+/* Anchored comment card. The checkmark stays below the growing textarea. */
 .annotation-field {
     position: fixed;
     z-index: 46;
-    width: min(320px, calc(100vw - 16px));
-    height: calc(2.5rem + 2px);
+    width: min(296px, calc(100vw - 16px));
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 8px 8px;
     border-radius: 21px;
     border: 1px solid hsl(var(--color-border));
     background: hsl(var(--color-popover) / 0.96);
@@ -1324,10 +1323,13 @@ html.switching-theme *::after {
 }
 
 .annotation-field-input {
-    flex: 1;
     min-width: 0;
-    height: 100%;
-    padding: 0 0.5rem 0 1rem;
+    min-height: 3rem;
+    max-height: min(12rem, 40dvh);
+    padding: 0 8px;
+    resize: none;
+    overflow-y: auto;
+    line-height: 1.5rem;
     border: 0;
     outline: none;
     background: transparent;
@@ -1347,7 +1349,7 @@ html.switching-theme *::after {
     place-items: center;
     width: 28px;
     height: 28px;
-    margin-right: 6px;
+    align-self: flex-end;
     border-radius: 14px;
     background: hsl(var(--color-primary));
     color: hsl(var(--color-primary-foreground));
@@ -1368,10 +1370,6 @@ html.switching-theme *::after {
 
 /* Touch: 16px text so iOS does not zoom on focus, and a bigger target. */
 @media (pointer: coarse) {
-    .annotation-field {
-        height: calc(2.75rem + 2px);
-        border-radius: 23px;
-    }
     .annotation-field-input {
         font-size: 16px;
     }
@@ -1584,6 +1582,7 @@ html[data-keyboard-nav] .annotation-chip-group:focus-within .annotation-chip-rem
 
 .annotation-item-comment {
     display: block;
+    white-space: pre-wrap;
     margin: 3px 0 0;
     font-size: 0.78rem;
     line-height: 1.4;
