@@ -5558,7 +5558,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   and inside the chat area horizontally. Edit mode labels the dialog "Edit
   annotation". Nothing is sent yet.
 - Saved passages are unmarked. Opening a chip (draft or sent, any count) only
-  toggles its list and never moves the chat. Selecting a note's quote glides to
+  shows its list and never moves the chat. Hovering over the draft chip previews
+  its list without moving focus. Moving into the list keeps it open, and clicking
+  the chip pins it open. Keyboard activation and touch open the same list.
+  Selecting a note's quote glides to
   its source (`highlight(…, { glide: true })`; instant under reduced motion and for
   every programmatic scroll, such as reopening an editor) and highlights it for three seconds;
   if the passage is gone, drafts and sent notes both toast "The original passage
