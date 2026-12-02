@@ -69,11 +69,10 @@ every OpenRouter request to providers with a zero data retention policy.
   Pending privacy checks run inside the send's cleanup scope, expose the pending
   state immediately, and check cancellation before starting captured work. A
   failed check or Stop releases only that submission's reservation.
-- **Chat titles.** Title generation sends the first message to
-  `TITLE_SUMMARY_MODEL_ID` (Gemini Flash Lite, which has no strict-ZDR provider).
-  With the switch on and no eligible provider for the title model,
-  `generateSessionTitle` returns '' without acquiring access, so the local title
-  is kept.
+- **Chat titles.** With ZDR on, the default title model is GPT-6 Luna
+  (`openai/gpt-6-luna`). It receives the first message only when the
+  live catalog lists an eligible route. Otherwise the app keeps the local
+  title and skips access acquisition. With ZDR off, titles use Mistral Small 3.2.
 
 ## Scope and remaining limits
 

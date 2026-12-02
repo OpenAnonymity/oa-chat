@@ -44,7 +44,8 @@ import { paragraphBreakBefore } from './services/streamSegments.js';
 
 const OPENROUTER_BACKEND_ID = 'openrouter';
 const TITLE_SUMMARY_MODEL_ID = 'mistralai/mistral-small-3.2-24b-instruct';
-const NON_REASONING_TITLE_MODELS = new Set(['mistralai/mistral-small-3.2-24b-instruct', 'amazon/nova-micro-v1']);
+const ZDR_TITLE_MODEL_ID = 'openai/gpt-6-luna';
+const NON_REASONING_TITLE_MODELS = new Set([TITLE_SUMMARY_MODEL_ID, 'amazon/nova-micro-v1']);
 const TITLE_SUMMARY_MAX_INPUT_CHARS = 4000;
 
 // Wire shape for one chat-completion message. Assistant tool calls and
@@ -223,13 +224,15 @@ export class OpenRouterAPI {
         if (!this.extractTextContent(prompt).trim()) return Promise.resolve('');
         const requestOptions = {
             ...options,
-            modelId: options.modelId || this.options.titleModelId || TITLE_SUMMARY_MODEL_ID,
+            modelId: options.modelId || this.options.titleModelId,
             reasoningEnabled: options.reasoningEnabled ?? true
         };
         if (!zeroDataRetention.isReady()) await zeroDataRetention.ensureReady();
+        const zdrEnabled = zeroDataRetention.isEnabled();
+        requestOptions.modelId ||= zdrEnabled ? ZDR_TITLE_MODEL_ID : TITLE_SUMMARY_MODEL_ID;
         // The title model receives the first message. With zero data retention
         // on and no eligible provider for it, keep the local title instead.
-        if (zeroDataRetention.isEnabled() && !zeroDataRetention.supportsModel(requestOptions.modelId)) {
+        if (zdrEnabled && !zeroDataRetention.supportsModel(requestOptions.modelId)) {
             return Promise.resolve('');
         }
         return this.withRequestAccess(token, requestOptions, request =>
@@ -619,7 +622,7 @@ export class OpenRouterAPI {
         const access = this._requestAccess;
         const url = `${access.baseUrl}/chat/completions`;
         const headers = access.headers;
-        const titleModelId = options.modelId || this.options.titleModelId || TITLE_SUMMARY_MODEL_ID;
+        const titleModelId = options.modelId;
 
         const body = {
             model: titleModelId,
@@ -639,10 +642,14 @@ export class OpenRouterAPI {
                     content: normalizedPrompt
                 }
             ],
-            temperature: 0.2,
-            max_tokens: 24,
-            ...(NON_REASONING_TITLE_MODELS.has(titleModelId) ? {} : { reasoning: { effort: 'minimal' } })
+            max_tokens: 24
         };
+        if (titleModelId === ZDR_TITLE_MODEL_ID) {
+            body.reasoning = { effort: 'none' };
+        } else {
+            body.temperature = 0.2;
+            if (!NON_REASONING_TITLE_MODELS.has(titleModelId)) body.reasoning = { effort: 'minimal' };
+        }
 
         try {
             options.requestTiming?.mark('provider_dispatch_ms');

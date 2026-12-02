@@ -467,10 +467,10 @@ describe('request layer', () => {
         assert.equal(acquired, 0, 'refuse before paid request access');
     });
 
-    test('default title uses the existing key and only eligible Mistral Small 3.2 endpoints', async () => {
-        const model = 'mistralai/mistral-small-3.2-24b-instruct';
+    test('default title uses the existing key and only eligible GPT-6 Luna endpoints', async () => {
+        const model = 'openai/gpt-6-luna';
         zeroDataRetention.configure({ fetchJson: async () => ({ data: [
-            { model_id: model, tag: 'deepinfra/fp8', safety_retention: false },
+            { model_id: model, tag: 'azure', safety_retention: false },
             { model_id: model, tag: 'other', safety_retention: true }
         ] }) });
         await zeroDataRetention.ensureCatalog({ force: true });
@@ -482,10 +482,18 @@ describe('request layer', () => {
         const { body, headers } = transport.calls[0];
         assert.equal(headers.Authorization, 'Bearer chat-key');
         assert.equal(body.model, model);
-        assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny', only: ['deepinfra/fp8'] });
-        assert.equal('reasoning' in body, false);
+        assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny', only: ['azure'] });
+        assert.deepEqual(body.reasoning, { effort: 'none' });
         assert.equal(body.max_tokens, 24);
-        assert.equal(body.temperature, 0.2);
+        assert.equal(body.temperature, undefined);
+    });
+
+    test('the default title still uses Mistral Small with ZDR off', async () => {
+        const transport = recordingTransport();
+        const api = new OpenRouterAPI({ networkTransport: transport });
+        await api.generateSessionTitle('Summarize this', 'chat-key');
+        assert.equal(transport.calls[0].body.model, 'mistralai/mistral-small-3.2-24b-instruct');
+        assert.equal(transport.calls[0].body.provider, undefined);
     });
 
     test('an explicit Nova title keeps its non-reasoning request with ZDR off', async () => {

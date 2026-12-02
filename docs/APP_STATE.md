@@ -1,3 +1,10 @@
+## 2026-12-02 — GPT-6 Luna for ZDR chat titles (staging candidate)
+
+Ticket and zkAPI chats select the default title model after the ZDR preference
+loads. With ZDR on, the helper uses GPT-6 Luna with reasoning explicitly
+disabled and a 24-token output cap. If it has no eligible provider the local title
+stays in the sidebar. With ZDR off the helper uses Mistral Small 3.2.
+
 ## 2026-11-30 — Mistral Small 3.2 conversation titles (staging candidate)
 
 Ticket and zkAPI chats use `mistralai/mistral-small-3.2-24b-instruct` for the
