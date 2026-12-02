@@ -39,7 +39,13 @@ try {
     const removeDraft = page.getByRole('button', { name: 'Remove draft annotation' });
     await page.mouse.move(1, 1);
     await removeDraft.waitFor({ state: 'hidden' });
+    const chipAppearance = () => chip.evaluate(el => ({
+        width: el.parentElement.getBoundingClientRect().width,
+        background: getComputedStyle(el).backgroundColor
+    }));
+    const idleChip = await chipAppearance();
     await chip.hover();
+    assert.deepEqual(await chipAppearance(), idleChip);
     await removeDraft.hover();
     assert.equal((await removeDraft.locator('svg').boundingBox()).width, 14);
     await page.mouse.move(1, 1);

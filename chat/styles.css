@@ -1464,11 +1464,11 @@ html.switching-theme *::after {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 150ms ease;
 }
 
 .annotation-chip-remove {
-    display: none;
+    display: grid;
+    visibility: hidden;
     place-items: center;
     width: 24px;
     height: 28px;
@@ -1491,15 +1491,12 @@ html.switching-theme *::after {
 
 @media (hover: hover) {
     .annotation-chip-group:hover .annotation-chip-remove {
-        display: grid;
-    }
-    .annotation-chip:hover {
-        background: hsl(var(--color-hover));
+        visibility: visible;
     }
 }
 
 html[data-keyboard-nav] .annotation-chip-group:focus-within .annotation-chip-remove {
-    display: grid;
+    visibility: visible;
 }
 
 .annotation-list {
