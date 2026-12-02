@@ -2,31 +2,22 @@
 // comment, that travel with the next message.
 //
 // Pressing Add to chat turns the selection into a comment field anchored to
-// it. Enter keeps the quote highlighted (CSS Custom Highlight API, so the
-// rendered message is never edited), puts a small footnote number in the
-// gutter, and shows an "N annotations" chip in the composer whose list can
-// review and remove them. On send, app.js prepends them to the message via
-// composeAnnotatedMessage; the accepted send clears them.
+// it. Enter adds a blue footnote number beside the passage and a reviewable
+// annotation chip in the composer. An accepted send clears the notes it used.
 //
 // Annotations are kept per conversation, in memory for this tab. A re-render
 // re-finds each quote by its text (nearest its old offset); a quote that is
-// gone keeps its chip entry but loses its highlight and number.
+// gone keeps its chip entry but loses its number.
 
 import { annotationIcon } from './sentAnnotations.js';
 import { locateTextSpan } from '../domain/quickAsk.js';
 
-const HIGHLIGHT = 'oa-annotation';
-const DRAFT_HIGHLIGHT = 'oa-annotation-draft';
 const MARK_SIZE = 18;
 const MARK_GAP = 6;
 
 const SEND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" /></svg>';
 
 const REMOVE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" width="14" height="14" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18" /></svg>';
-
-function supportsHighlights() {
-    return typeof CSS !== 'undefined' && Boolean(CSS.highlights) && typeof Highlight !== 'undefined';
-}
 
 function closestElement(node) {
     if (!node) return null;
@@ -115,7 +106,6 @@ export default class SelectionAnnotations {
                 note.range = null;
             }
         }
-        this.paintHighlights();
         this.renderComposer();
     }
 
@@ -128,7 +118,6 @@ export default class SelectionAnnotations {
             note.mark = null;
             note.range = this.findRange(note);
         }
-        this.paintHighlights();
         this.placeMarks();
         this.renderComposer();
         this.app.updateInputState?.();
@@ -277,7 +266,6 @@ export default class SelectionAnnotations {
         this.fieldInput.value = text;
         this.fieldInput.placeholder = editing.mode === 'edit' ? 'Edit comment…' : 'Add an optional comment…';
         for (const note of this.notes()) note.mark?.toggleAttribute('data-active', editing.mode === 'edit' && editing.note === note);
-        this.paintHighlights();
         this.placeField();
         field.dataset.state = 'open';
         this.fieldInput.focus({ preventScroll: true });
@@ -290,7 +278,6 @@ export default class SelectionAnnotations {
         if (this.field) this.field.dataset.state = 'closed';
         if (this.fieldInput) this.fieldInput.value = '';
         for (const note of this.notes()) note.mark?.removeAttribute('data-active');
-        this.paintHighlights();
     }
 
     // Same anchor rule as the selection pill: centred above the text, or
@@ -316,7 +303,7 @@ export default class SelectionAnnotations {
         field.style.top = `${Math.round(Math.max(margin, top))}px`;
     }
 
-    // ---- highlights and gutter numbers ---------------------------------------
+    // ---- gutter numbers ---------------------------------------
 
     findRange(note) {
         const container = this.app.elements?.messagesContainer;
@@ -335,16 +322,6 @@ export default class SelectionAnnotations {
         range.setStart(nodes[span.start.node], span.start.offset);
         range.setEnd(nodes[span.end.node], span.end.offset);
         return range;
-    }
-
-    paintHighlights() {
-        if (!supportsHighlights()) return;
-        const ranges = this.notes().map(note => note.range).filter(isLive);
-        if (ranges.length) CSS.highlights.set(HIGHLIGHT, new Highlight(...ranges));
-        else CSS.highlights.delete(HIGHLIGHT);
-        const draft = this.editing?.mode === 'new' ? this.editing.note.range : null;
-        if (isLive(draft)) CSS.highlights.set(DRAFT_HIGHLIGHT, new Highlight(draft));
-        else CSS.highlights.delete(DRAFT_HIGHLIGHT);
     }
 
     placeMarks() {

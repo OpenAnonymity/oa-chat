@@ -1287,15 +1287,6 @@ html.switching-theme *::after {
 
 /* ---- "Add to chat" annotations (components/selectionAnnotations.js) ---- */
 
-/* Quotes stay marked in pencil: a soft tint of the text colour, not a hue. */
-::highlight(oa-annotation) {
-    background-color: hsl(var(--color-foreground) / 0.085);
-}
-
-::highlight(oa-annotation-draft) {
-    background-color: hsl(var(--color-foreground) / 0.13);
-}
-
 /* Comment field: opens where the selection pill was. Fully rounded so the
    28px send button (OA's composer send) sits concentric: 21px radius - 1px
    border - 6px inset = 14px. */
@@ -1405,7 +1396,6 @@ html.switching-theme *::after {
     border-radius: 5px;
     border: 1px solid hsl(var(--color-border));
     background: hsl(var(--color-background));
-    color: hsl(var(--color-muted-foreground));
     font-size: 11px;
     font-weight: 600;
     line-height: 16px;
@@ -1429,13 +1419,11 @@ html.switching-theme *::after {
 
 .annotation-mark[data-active],
 .annotation-mark:focus-visible {
-    color: hsl(var(--color-foreground));
     border-color: hsl(var(--color-foreground) / 0.35);
 }
 
 @media (hover: hover) {
     .annotation-mark:hover {
-        color: hsl(var(--color-foreground));
         border-color: hsl(var(--color-foreground) / 0.35);
     }
 }
@@ -1474,13 +1462,15 @@ html.switching-theme *::after {
 .sent-annotations li + li { margin-top: 0.5rem; }
 .sent-annotations blockquote, .sent-annotations p { white-space: pre-wrap; }
 .sent-annotations blockquote { color: hsl(var(--color-muted-foreground)); }
+.annotation-mark,
+.message-content .sent-annotation-ref { color: hsl(var(--blue-600)); }
+.dark .annotation-mark,
+.dark .message-content .sent-annotation-ref { color: hsl(var(--blue-500)); }
 .message-content .sent-annotation-ref {
     margin-inline-start: 0.3em;
-    color: hsl(var(--blue-600));
     font-weight: 400;
     text-decoration: none;
 }
-.dark .message-content .sent-annotation-ref { color: hsl(var(--blue-500)); }
 .sent-annotation-ref::after { content: attr(aria-label); }
 .message-content .sent-annotation-ref:hover { text-decoration: underline; }
 

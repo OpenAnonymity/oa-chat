@@ -5537,11 +5537,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   OA's 28px arrow-up send button, fully rounded so the button is concentric).
   Enter or the button adds the annotation, with or without a comment; Esc or
   a click elsewhere cancels. Nothing is sent yet.
-- An added annotation stays highlighted with the CSS Custom Highlight API
-  (`::highlight(oa-annotation)`, a soft tint of the text colour; the message
-  DOM is never edited) and gets a monochrome footnote number in the gutter
-  beside its first line (`.annotation-mark`, inside the card when the gutter
-  is too narrow). Clicking the number reopens the field to edit the comment.
+- The selected passage returns to normal text when the comment field opens.
+  A saved annotation has a blue footnote number beside its first line
+  (`.annotation-mark`, inside the card when the gutter is too narrow).
+  Clicking the number reopens the comment field.
 - The composer shows an "N annotations" chip (`.composer-annotations`, before
   `#file-previews-container`); it opens a list of quotes and comments with a
   remove button each. Send is enabled by annotations alone.
@@ -5564,9 +5563,9 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
 - Unsent annotations are per conversation, in memory for the tab (lost on reload).
   After any `ChatArea.render` they are found again by text, nearest their old
   offset (`locateTextSpan`); a quote that is gone keeps its list entry and is
-  still sent, without highlight or number. Parallel quotes re-anchor within
+  still sent, without its number. Parallel quotes re-anchor within
   their original lane. Incremental updates to a streaming answer can temporarily
-  remove the visible highlight until the next full render.
+  displace the number until the next full render.
 - The quote text comes from `chat/ui/selectionMarkdown.js` over a saved
   `range.cloneRange()`, built only when Add to chat is pressed
   (`ChatArea.buildSelectionMarkdown`), not `selection.toString()`. A range
