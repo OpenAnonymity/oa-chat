@@ -748,12 +748,23 @@ function buildUserMessage(message, options = {}) {
 
     const annotation = readSentAnnotations(message.content, message.annotationLayout);
     const displayText = annotation ? annotation.text : message.content;
+    const annotationQuote = (note, index) => {
+        const source = message.annotationSources?.[index];
+        const quote = escapeHtml(note.quote);
+        if (!source?.messageId || typeof source.messageId !== 'string' ||
+            !Number.isSafeInteger(source.offset) || source.offset < 0 ||
+            !Number.isSafeInteger(source.length) || source.length < 1) return quote;
+        const lane = typeof source.laneId === 'string' ? ` data-lane="${escapeHtmlAttribute(source.laneId)}"` : '';
+        return `<button type="button" class="sent-annotation-source" title="Show original passage"
+            data-source-message="${escapeHtmlAttribute(source.messageId)}" data-offset="${source.offset}"
+            data-length="${source.length}"${lane}>${quote}</button>`;
+    };
     const sentChip = annotation ? `
         <details class="sent-annotations">
             <summary>${annotationIcon}${annotation.notes.length} annotation${annotation.notes.length === 1 ? '' : 's'}</summary>
             <ol>${annotation.notes.map((note, index) => `
                 <li tabindex="-1" id="sent-note-${escapeHtmlAttribute(message.id)}-${index + 1}" data-annotation-number="${index + 1}">
-                    <blockquote>${escapeHtml(note.quote)}</blockquote>
+                    <blockquote>${annotationQuote(note, index)}</blockquote>
                     ${note.comment ? `<p>${escapeHtml(note.comment)}</p>` : ''}
                 </li>`).join('')}</ol>
         </details>` : '';

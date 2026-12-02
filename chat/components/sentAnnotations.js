@@ -35,12 +35,17 @@ export function linkReplyAnnotations(row) {
                 const target = document.getElementById(itemId);
                 const disclosure = target?.closest('details.sent-annotations');
                 if (!disclosure) return;
+                const reveal = () => {
+                    const source = target.querySelector('.sent-annotation-source');
+                    target.focus({ preventScroll: Boolean(source) });
+                    source?.click();
+                };
                 if (disclosure.open) {
-                    target.focus();
+                    reveal();
                 } else {
                     // The shared disclosure controller clears inert on toggle.
                     disclosure.addEventListener('toggle', () => {
-                        if (disclosure.open) target.focus();
+                        if (disclosure.open) reveal();
                     }, { once: true });
                     disclosure.open = true;
                 }

@@ -5,14 +5,15 @@ const stack = await startStack();
 try {
     const { page } = await openChat(stack.browser);
     const quote = 'A passage to annotate.';
-    await script([{ kind: 'ok', text: quote }]);
+    const secondQuote = 'Another passage.';
+    await script([{ kind: 'ok', text: quote + '\n\n' + secondQuote }]);
     await send(page, 'Give me a passage.');
     await settled(page);
     const message = page.locator('.message-assistant .message-content p').filter({ hasText: quote }).first();
     const chip = page.locator('.annotation-chip');
-    async function annotate(comment) {
-        await message.scrollIntoViewIfNeeded();
-        const bounds = await message.evaluate(el => {
+    async function annotate(comment, source = message) {
+        await source.scrollIntoViewIfNeeded();
+        const bounds = await source.evaluate(el => {
             const range = document.createRange();
             range.selectNodeContents(el);
             const rect = range.getBoundingClientRect();
@@ -28,20 +29,35 @@ try {
         await input.press('Enter');
         await chip.waitFor();
     }
+    async function highlightedQuote() {
+        return page.evaluate(() => [...(CSS.highlights.get('oa-annotation-active') || [])].map(r => r.toString()));
+    }
     await annotate('Discard this');
+    assert.deepEqual(await highlightedQuote(), []);
     await chip.press('Enter');
-    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Remove annotation 1');
-    await page.keyboard.press('Enter');
+    assert.deepEqual(await highlightedQuote(), [quote]);
+    await page.getByRole('button', { name: 'Remove annotation 1' }).press('Enter');
     await chip.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#send-btn').isDisabled(), true);
 
     await annotate('Initial comment');
-    await page.locator('.annotation-mark').press('Enter');
+    await annotate('Second note', page.locator('.message-assistant .message-content p').filter({ hasText: secondQuote }).first());
+    await chip.press('Enter');
+    assert.deepEqual(await highlightedQuote(), []);
+    await page.locator('.annotation-item-body').nth(1).press('Enter');
+    assert.deepEqual(await highlightedQuote(), [secondQuote]);
+    await page.getByRole('textbox', { name: 'Optional comment' }).press('Escape');
+    await chip.press('Enter');
+    await page.getByRole('button', { name: 'Remove annotation 2' }).press('Enter');
+    await page.keyboard.press('Escape');
+    await chip.press('Enter');
+    await page.locator('.annotation-item-body').press('Enter');
     const field = page.getByRole('textbox', { name: 'Optional comment' });
     await field.fill('Keep this comment');
     await field.press('Enter');
     await page.evaluate(() => window.app.renderMessages());
-    assert.equal(await page.locator('.annotation-mark').count(), 1);
+    assert.equal(await page.locator('.annotation-mark').count(), 0);
+    assert.deepEqual(await highlightedQuote(), []);
     await page.locator('#message-input').fill('Explain this');
     await script([{ kind: 'ok', text: 'Here is the explanation.' }]);
     await page.locator('#send-btn').click();
@@ -60,6 +76,7 @@ try {
         await page.waitForFunction(id => document.activeElement.id === id,
             await details.locator('li').getAttribute('id'), { timeout: 3000 });
         assert.equal((await details.locator('blockquote').innerText()).trim(), quote);
+        assert.deepEqual(await highlightedQuote(), [quote]);
         return details;
     }
     const first = await checkSentTurn('Explain this');
@@ -70,7 +87,13 @@ try {
     await settled(page);
     await checkSentTurn('');
     await page.reload();
-    await checkSentTurn('');
+    const restored = await checkSentTurn('');
+    await page.waitForFunction(() => !CSS.highlights.has('oa-annotation-active'));
+    await restored.locator('.sent-annotation-source').press('Enter');
+    assert.deepEqual(await highlightedQuote(), [quote]);
+    await message.evaluate(p => { p.textContent = 'A different response.'; });
+    await restored.locator('.sent-annotation-source').press('Enter');
+    assert.deepEqual(await highlightedQuote(), []);
     console.log('PASS draft review, exact send payload, sent chip, inline references and reload');
 } finally {
     await stack.stop();

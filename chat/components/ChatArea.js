@@ -14,7 +14,7 @@ import { syncScrollFade, syncAllScrollFades, watchScrollFade } from '../ui/scrol
 import { buildMessageHTML, buildEmptyState, buildSharedIndicator, buildImportedIndicator, buildTypingIndicator, buildReasoningTrace, buildCouncilModelLabel, resolveAssistantModel, extractShortModelName, RAW_CLIPBOARD_ATTRIBUTE_ENABLED } from './MessageTemplates.js';
 import { exportChats } from '../services/globalExport.js';
 import { parseStreamingReasoningContent, parseReasoningContent } from '../services/reasoningParser.js';
-import { buildQuickAskQuestion, normalizeQuickAskSelection } from '../domain/quickAsk.js';
+import { buildQuickAskQuestion, formatSelectionQuote, normalizeQuickAskSelection } from '../domain/quickAsk.js';
 import { resolveProvider, resolveProviderFromModelReference } from '../services/providerRegistry.js';
 import { renderMathContent } from '../services/mathRendering.js';
 import { getProviderIcon } from '../services/providerIcons.js';
@@ -121,6 +121,18 @@ export default class ChatArea {
 
         // Event delegation for message action buttons
         messagesContainer.addEventListener('click', async (e) => {
+            const source = e.target.closest('.sent-annotation-source');
+            const summary = e.target.closest('details.sent-annotations > summary');
+            if (source || summary) {
+                if (source) this.revealSentAnnotation(source);
+                else if (!summary.parentElement.open) {
+                    const entries = summary.parentElement.querySelectorAll('li');
+                    const only = entries.length === 1 && entries[0].querySelector('.sent-annotation-source');
+                    if (only) this.revealSentAnnotation(only);
+                }
+                return;
+            }
+
             const removeEditAttachmentBtn = e.target.closest('.remove-edit-attachment-btn');
             if (removeEditAttachmentBtn) {
                 e.preventDefault();
@@ -465,6 +477,7 @@ export default class ChatArea {
         const selection = window.getSelection();
         if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
 
+        if (selection.getRangeAt(0) === this.annotations?.nativeRange) return null;
         const selectedText = normalizeQuickAskSelection(selection.toString());
         if (!selectedText) return null;
 
@@ -605,14 +618,33 @@ export default class ChatArea {
         const input = this.app.elements.messageInput;
         if (!input || input.disabled || input.readOnly) return;
         const range = this.quickAsk.selectionRange;
-        const quote = capSelectionMarkdown(
-            this.buildSelectionMarkdown(range) || this.quickAsk.selectionSource || this.quickAsk.selectedText
-        );
+        const source = this.buildSelectionMarkdown(range) || this.quickAsk.selectionSource || this.quickAsk.selectedText;
+        const quote = capSelectionMarkdown(source);
         if (!range || !quote.trim()) return;
         this.hideQuickAskPopover();
         window.getSelection()?.removeAllRanges();
         // Created on first use: some tests build ChatArea without the constructor.
-        (this.annotations ||= new SelectionAnnotations(this.app)).begin(range, quote);
+        (this.annotations ||= new SelectionAnnotations(this.app)).begin(range, quote, source === quote);
+    }
+
+    revealSentAnnotation(button) {
+        const annotations = this.annotations ||= new SelectionAnnotations(this.app);
+        const source = { messageId: button.dataset.sourceMessage, laneId: button.dataset.lane,
+            offset: Number(button.dataset.offset), length: Number(button.dataset.length) };
+        const quote = button.textContent;
+        const range = annotations.findRange(source, candidate => {
+            // A regenerated or edited response may reuse a message ID. Only
+            // reveal a range that still represents the quote in the sent prompt.
+            if (!(candidate.startContainer.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+            const markdown = this.buildSelectionMarkdown(candidate) || candidate.toString();
+            return formatSelectionQuote(markdown) === formatSelectionQuote(quote);
+        });
+        if (!annotations.highlight(range)) {
+            const item = button.closest('li');
+            item?.focus();
+            item?.scrollIntoView({ block: 'nearest' });
+            this.app.showToast?.('The original passage is no longer available.', 'info');
+        }
     }
 
     getComposerAnnotations() {

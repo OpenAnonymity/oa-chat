@@ -2,18 +2,17 @@
 // comment, that travel with the next message.
 //
 // Pressing Add to chat turns the selection into a comment field anchored to
-// it. Enter adds a blue footnote number beside the passage and a reviewable
+// it. Enter adds the selected passage to a reviewable
 // annotation chip in the composer. An accepted send clears the notes it used.
 //
 // Annotations are kept per conversation, in memory for this tab. A re-render
 // re-finds each quote by its text (nearest its old offset); a quote that is
-// gone keeps its chip entry but loses its number.
+// gone keeps its chip entry.
 
 import { annotationIcon } from './sentAnnotations.js';
 import { locateTextSpan } from '../domain/quickAsk.js';
 
-const MARK_SIZE = 18;
-const MARK_GAP = 6;
+const ACTIVE_HIGHLIGHT = 'oa-annotation-active';
 
 const SEND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" /></svg>';
 
@@ -45,7 +44,8 @@ export default class SelectionAnnotations {
         this.fieldInput = null;
         this.chipRow = null;
         this.list = null;
-        this.markObserver = null;
+        this.highlightTimer = null;
+        this.nativeRange = null;
         this.listenersBound = false;
     }
 
@@ -69,6 +69,12 @@ export default class SelectionAnnotations {
         const notes = this.notes();
         return {
             ids: notes.map(note => note.id),
+            sources: notes.map(note => {
+                if (note.complete === false) return null;
+                // Streaming or a re-render may have shifted text before the note.
+                this.findRange(note);
+                return { messageId: note.messageId, laneId: note.laneId, offset: note.offset, length: note.text.length };
+            }),
             annotations: notes.map(note => ({ quote: note.quote, comment: note.comment }))
         };
     }
@@ -78,7 +84,7 @@ export default class SelectionAnnotations {
         const notes = this.bySession.get(sessionId);
         if (!notes?.length) return;
         const remove = new Set(ids || notes.map(note => note.id));
-        for (const note of notes) if (remove.has(note.id)) note.mark?.remove();
+        this.clearHighlight();
         const kept = notes.filter(note => !remove.has(note.id));
         if (kept.length) this.bySession.set(sessionId, kept);
         else this.bySession.delete(sessionId);
@@ -96,29 +102,11 @@ export default class SelectionAnnotations {
     beforeRender() {
         this.closeField();
         this.toggleList(false);
-        this.markObserver?.disconnect();
-        // Release detached transcript DOM, and hide the old chip while the
-        // new conversation loads. Only plain annotation data survives a render.
-        for (const notes of this.bySession.values()) {
-            for (const note of notes) {
-                note.mark?.remove();
-                note.mark = null;
-                note.range = null;
-            }
-        }
+        this.clearHighlight();
         this.renderComposer();
     }
 
-    // After a render or session switch: find quotes again and redraw.
     refresh() {
-        const container = this.app.elements?.messagesContainer;
-        for (const note of this.notes()) {
-            if (isLive(note.range) && container?.contains(note.range.startContainer)) continue;
-            note.mark?.remove();
-            note.mark = null;
-            note.range = this.findRange(note);
-        }
-        this.placeMarks();
         this.renderComposer();
         this.app.updateInputState?.();
     }
@@ -133,7 +121,7 @@ export default class SelectionAnnotations {
 
     // ---- creating and editing ----------------------------------------------
 
-    begin(range, quote) {
+    begin(range, quote, complete = true) {
         const sessionId = this.currentSessionId();
         const content = closestElement(range?.commonAncestorContainer)?.closest?.('.message-content');
         const messageEl = content?.closest?.('[data-message-id]');
@@ -156,17 +144,19 @@ export default class SelectionAnnotations {
                 text: range.toString(),
                 offset,
                 quote: String(quote),
+                complete,
                 comment: '',
-                range: range.cloneRange(),
-                mark: null
+                range: range.cloneRange()
             }
         });
         return true;
     }
 
     edit(note) {
-        if (!isLive(note?.range)) return;
-        this.openField({ mode: 'edit', note }, note.comment);
+        this.toggleList(false);
+        note.range = this.findRange(note);
+        this.highlight(note.range);
+        this.openField({ mode: 'edit', note, fallbackAnchor: this.chipRow }, note.comment);
     }
 
     commit() {
@@ -174,14 +164,12 @@ export default class SelectionAnnotations {
         if (!editing) return;
         const comment = this.fieldInput.value.trim();
         if (editing.mode === 'new') {
-            const note = { ...editing.note, id: this.nextId++, comment };
+            const note = { ...editing.note, range: null, id: this.nextId++, comment };
             const notes = this.bySession.get(note.sessionId) || [];
             notes.push(note);
             this.bySession.set(note.sessionId, notes);
             this.closeField();
             this.refresh();
-            note.mark?.setAttribute('data-state', 'enter');
-            requestAnimationFrame(() => requestAnimationFrame(() => note.mark?.removeAttribute('data-state')));
         } else {
             // A send or scrub that captured the old comment must preserve this edit.
             if (editing.note.comment !== comment) editing.note.id = this.nextId++;
@@ -244,7 +232,7 @@ export default class SelectionAnnotations {
         this.listenersBound = true;
         document.addEventListener('pointerdown', (event) => {
             const target = event.target;
-            if (this.editing && !this.field?.contains(target) && !target.closest?.('.annotation-mark')) this.cancel();
+            if (this.editing && !this.field?.contains(target)) this.cancel();
             if (this.list?.dataset.state === 'open' && !this.list.contains(target) && !target.closest?.('.annotation-chip')) {
                 this.toggleList(false);
             }
@@ -254,10 +242,7 @@ export default class SelectionAnnotations {
             this.toggleList(false);
             this.chipRow?.querySelector('.annotation-chip')?.focus();
         });
-        window.addEventListener('resize', () => {
-            this.placeField();
-            this.placeMarks();
-        });
+        window.addEventListener('resize', () => this.placeField());
     }
 
     openField(editing, text = '') {
@@ -265,7 +250,6 @@ export default class SelectionAnnotations {
         this.editing = editing;
         this.fieldInput.value = text;
         this.fieldInput.placeholder = editing.mode === 'edit' ? 'Edit comment…' : 'Add an optional comment…';
-        for (const note of this.notes()) note.mark?.toggleAttribute('data-active', editing.mode === 'edit' && editing.note === note);
         this.placeField();
         field.dataset.state = 'open';
         this.fieldInput.focus({ preventScroll: true });
@@ -274,10 +258,11 @@ export default class SelectionAnnotations {
 
     closeField() {
         if (!this.editing) return;
+        this.editing.note.range = null;
         this.editing = null;
         if (this.field) this.field.dataset.state = 'closed';
         if (this.fieldInput) this.fieldInput.value = '';
-        for (const note of this.notes()) note.mark?.removeAttribute('data-active');
+        this.clearHighlight();
     }
 
     // Same anchor rule as the selection pill: centred above the text, or
@@ -285,12 +270,13 @@ export default class SelectionAnnotations {
     placeField() {
         const field = this.field;
         const range = this.editing?.note?.range;
-        if (!field || !range) return;
-        if (!isLive(range)) {
+        if (!field || !this.editing) return;
+        const anchor = isLive(range) ? range : this.editing.fallbackAnchor;
+        if (!anchor) {
             this.cancel();
             return;
         }
-        const rect = range.getBoundingClientRect();
+        const rect = anchor.getBoundingClientRect();
         const margin = 8;
         const width = field.offsetWidth || 320;
         const height = field.offsetHeight || 42;
@@ -303,75 +289,62 @@ export default class SelectionAnnotations {
         field.style.top = `${Math.round(Math.max(margin, top))}px`;
     }
 
-    // ---- gutter numbers ---------------------------------------
+    // ---- on-demand source highlighting ------------------------------------
 
-    findRange(note) {
+    findRange(note, verifyQuote) {
         const container = this.app.elements?.messagesContainer;
-        if (!container || !note.messageId) return null;
+        if (!container || !note.messageId || note.complete === false) return null;
         const messageEl = Array.from(container.querySelectorAll('[data-message-id]'))
             .find(element => element.dataset.messageId === note.messageId);
+        if (!messageEl || messageEl.dataset.scrubberRestored === 'true') return null;
         const scope = note.laneId === undefined ? messageEl
             : Array.from(messageEl?.querySelectorAll('[data-council-lane-body]') || [])
                 .find(lane => lane.dataset.councilLaneBody === note.laneId);
         const content = scope?.querySelector('.message-content');
         if (!content) return null;
         const nodes = textNodesOf(content);
-        const span = locateTextSpan(nodes.map(node => node.nodeValue), note.text, note.offset);
+        const text = nodes.map(node => node.nodeValue);
+        const needle = note.text ?? text.join('').slice(note.offset, note.offset + note.length);
+        if (!needle || (note.text === undefined && needle.length !== note.length)) return null;
+        const span = locateTextSpan(text, needle, note.offset);
         if (!span) return null;
+        if (note.text !== undefined) note.offset = span.index;
         const range = document.createRange();
         range.setStart(nodes[span.start.node], span.start.offset);
         range.setEnd(nodes[span.end.node], span.end.offset);
-        return range;
+        return !verifyQuote || verifyQuote(range) ? range : null;
     }
 
-    placeMarks() {
-        const notes = this.notes();
-        const areaRight = this.app.elements?.chatArea?.getBoundingClientRect?.().right ?? window.innerWidth;
-        const placed = [];
-        notes.forEach((note, index) => {
-            const host = isLive(note.range) ? closestElement(note.range.startContainer)?.closest?.('.message-assistant') : null;
-            if (!host) {
-                note.mark?.remove();
-                note.mark = null;
-                return;
-            }
-            if (!note.mark || note.mark.parentElement !== host) {
-                note.mark?.remove();
-                const mark = document.createElement('button');
-                mark.type = 'button';
-                mark.className = 'annotation-mark';
-                mark.addEventListener('click', (event) => {
-                    event.stopPropagation();
-                    this.edit(note);
-                });
-                host.classList.add('has-annotations');
-                host.appendChild(mark);
-                note.mark = mark;
-                this.observeHost(host);
-            }
-            const number = index + 1;
-            note.mark.textContent = String(number);
-            note.mark.setAttribute('aria-label', `Annotation ${number}${note.comment ? `: ${note.comment}` : ''}. Edit comment`);
-            const hostRect = host.getBoundingClientRect();
-            const rects = note.range.getClientRects();
-            const lineRect = rects.length ? rects[0] : note.range.getBoundingClientRect();
-            let top = lineRect.top - hostRect.top + (lineRect.height - MARK_SIZE) / 2;
-            for (const other of placed) {
-                if (other.host === host && Math.abs(other.top - top) < MARK_SIZE + 4) top = other.top + MARK_SIZE + 4;
-            }
-            placed.push({ host, top });
-            const fitsOutside = hostRect.right + MARK_GAP + MARK_SIZE + 4 <= areaRight;
-            note.mark.style.top = `${Math.round(top)}px`;
-            note.mark.style.left = fitsOutside
-                ? `${Math.round(hostRect.width + MARK_GAP)}px`
-                : `${Math.round(hostRect.width - MARK_SIZE - 8)}px`;
-        });
+    clearHighlight() {
+        clearTimeout(this.highlightTimer);
+        globalThis.CSS?.highlights?.delete(ACTIVE_HIGHLIGHT);
+        if (this.nativeRange) {
+            const selection = window.getSelection();
+            if (selection?.rangeCount && selection.getRangeAt(0) === this.nativeRange) selection.removeAllRanges();
+            this.nativeRange = null;
+        }
     }
 
-    observeHost(host) {
-        if (typeof ResizeObserver === 'undefined') return;
-        this.markObserver ||= new ResizeObserver(() => this.placeMarks());
-        this.markObserver.observe(host);
+    highlight(range) {
+        this.clearHighlight();
+        if (!isLive(range)) return false;
+        const area = this.app.elements.chatArea;
+        const rect = range.getBoundingClientRect();
+        const viewport = area.getBoundingClientRect();
+        if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+            area.scrollBy({ top: rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2),
+                behavior: 'instant' });
+        }
+        if (globalThis.CSS?.highlights && typeof Highlight === 'function') {
+            CSS.highlights.set(ACTIVE_HIGHLIGHT, new Highlight(range));
+        } else {
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+            this.nativeRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        }
+        this.highlightTimer = setTimeout(() => this.clearHighlight(), 3000);
+        return true;
     }
 
     // ---- composer chip and list ------------------------------------------------
@@ -430,14 +403,17 @@ export default class SelectionAnnotations {
             number.className = 'annotation-number';
             number.setAttribute('aria-hidden', 'true');
             number.textContent = String(index + 1);
-            const body = document.createElement('div');
+            const body = document.createElement('button');
+            body.type = 'button';
             body.className = 'annotation-item-body';
-            const quote = document.createElement('p');
+            body.title = 'Show passage and edit comment';
+            body.addEventListener('click', () => this.edit(note));
+            const quote = document.createElement('span');
             quote.className = 'annotation-item-quote';
-            quote.textContent = note.text.replace(/\s+/g, ' ').trim();
+            quote.textContent = (note.complete === false ? note.quote : note.text).replace(/\s+/g, ' ').trim();
             body.appendChild(quote);
             if (note.comment) {
-                const comment = document.createElement('p');
+                const comment = document.createElement('span');
                 comment.className = 'annotation-item-comment';
                 comment.textContent = note.comment;
                 body.appendChild(comment);
@@ -460,7 +436,12 @@ export default class SelectionAnnotations {
         if (!this.list) return;
         const open = (force ?? this.list.dataset.state !== 'open') && this.hasAny();
         this.list.dataset.state = open ? 'open' : 'closed';
-        if (open) this.list.querySelector('.annotation-remove')?.focus({ preventScroll: true });
+        this.clearHighlight();
+        if (open) {
+            const notes = this.notes();
+            if (notes.length === 1) this.highlight(this.findRange(notes[0]));
+            this.list.querySelector('.annotation-item-body')?.focus({ preventScroll: true });
+        }
         this.chipRow?.querySelector('.annotation-chip')?.setAttribute('aria-expanded', String(open));
     }
 }

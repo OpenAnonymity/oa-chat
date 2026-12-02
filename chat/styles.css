@@ -1382,50 +1382,8 @@ html.switching-theme *::after {
     }
 }
 
-/* Footnote numbers in the gutter beside each quote's first line. */
-.message-assistant.has-annotations {
-    position: relative;
-}
-
-.annotation-mark {
-    position: absolute;
-    z-index: 2;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 4px;
-    border-radius: 5px;
-    border: 1px solid hsl(var(--color-border));
-    background: hsl(var(--color-background));
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 16px;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-    cursor: pointer;
-    -webkit-user-select: none;
-    user-select: none;
-    transition:
-        opacity 150ms ease-out,
-        transform 170ms cubic-bezier(0.2, 0, 0, 1),
-        top 180ms ease-in-out,
-        color 120ms ease,
-        border-color 120ms ease;
-}
-
-.annotation-mark[data-state="enter"] {
-    opacity: 0;
-    transform: scale(0.95);
-}
-
-.annotation-mark[data-active],
-.annotation-mark:focus-visible {
-    border-color: hsl(var(--color-foreground) / 0.35);
-}
-
-@media (hover: hover) {
-    .annotation-mark:hover {
-        border-color: hsl(var(--color-foreground) / 0.35);
-    }
+::highlight(oa-annotation-active) {
+    background-color: hsl(var(--blue-500) / 0.25);
 }
 
 /* Sent annotations stay with their prompt, including after a reload. */
@@ -1462,9 +1420,7 @@ html.switching-theme *::after {
 .sent-annotations li + li { margin-top: 0.5rem; }
 .sent-annotations blockquote, .sent-annotations p { white-space: pre-wrap; }
 .sent-annotations blockquote { color: hsl(var(--color-muted-foreground)); }
-.annotation-mark,
 .message-content .sent-annotation-ref { color: hsl(var(--blue-600)); }
-.dark .annotation-mark,
 .dark .message-content .sent-annotation-ref { color: hsl(var(--blue-500)); }
 .message-content .sent-annotation-ref {
     margin-inline-start: 0.3em;
@@ -1581,6 +1537,13 @@ html.switching-theme *::after {
     text-align: center;
 }
 
+.annotation-item-body, .sent-annotation-source {
+    min-width: 0;
+    text-align: start;
+    cursor: pointer;
+}
+.sent-annotation-source { white-space: pre-wrap; }
+
 .annotation-item-quote {
     margin: 0;
     font-size: 0.8125rem;
@@ -1595,6 +1558,7 @@ html.switching-theme *::after {
 }
 
 .annotation-item-comment {
+    display: block;
     margin: 3px 0 0;
     font-size: 0.78rem;
     line-height: 1.4;
@@ -1621,7 +1585,6 @@ html.switching-theme *::after {
 
 
 @media print {
-    .annotation-mark,
     .annotation-field,
     .annotation-list,
     .composer-annotations {
@@ -1632,8 +1595,6 @@ html.switching-theme *::after {
 @media (prefers-reduced-motion: reduce) {
     .annotation-field,
     .annotation-field[data-state="closed"],
-    .annotation-mark,
-    .annotation-mark[data-state="enter"],
     .annotation-list,
     .annotation-list[data-state="closed"] {
         transform: none;

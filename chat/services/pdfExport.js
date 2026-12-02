@@ -56,6 +56,7 @@ function imageToBase64(img) {
 function styleUserBubbles(wrapper) {
     wrapper.querySelectorAll('details.sent-annotations').forEach(details => {
         // A cloned motion panel has no toggle listener to release its inert contents.
+        for (const button of details.querySelectorAll('.sent-annotation-source')) button.replaceWith(button.textContent);
         details.replaceChildren(details.querySelector('summary'), details.querySelector('ol'));
         details.open = true;
     });

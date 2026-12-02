@@ -5537,13 +5537,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   OA's 28px arrow-up send button, fully rounded so the button is concentric).
   Enter or the button adds the annotation, with or without a comment; Esc or
   a click elsewhere cancels. Nothing is sent yet.
-- The selected passage returns to normal text when the comment field opens.
-  A saved annotation has a blue footnote number beside its first line
-  (`.annotation-mark`, inside the card when the gutter is too narrow).
-  Clicking the number reopens the comment field.
-- The composer shows an "N annotations" chip (`.composer-annotations`, before
-  `#file-previews-container`); it opens a list of quotes and comments with a
-  remove button each. Send is enabled by annotations alone.
+- Passages stay unmarked while drafting. Opening a one-note chip or selecting
+  a note scrolls to its source and highlights the range for three seconds.
+  Selecting a draft entry also reopens the comment editor. Each entry has
+  its own removal button. Multiple-note chips open the list for a choice.
 - On a composer send, `ChatApp.sendMessage` builds the content with
   `composeAnnotatedMessage` (`domain/quickAsk.js`): each quote as a Markdown
   quote (`formatSelectionQuote`), its comment, then the typed text. Sends with
@@ -5558,14 +5555,15 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   count and the separate typed prompt, if any. Numbered links at the end of
   the reply open and focus the matching quote and comment. The stored prompt
   and provider payload still contain the full text. Only section lengths are
-  added to the user record for rendering. Earlier flattened messages and
+  used to fold the prompt. New sends also retain the source message ID,
+  optional Parallel lane, offset and selection length for navigation. A source
+  must still match the saved quote before its text is highlighted. Older notes
+  without a locator and truncated excerpts retain their disclosure for review. Earlier flattened messages and
   drafts converted to plain text by Scrub render as ordinary prompts.
 - Unsent annotations are per conversation, in memory for the tab (lost on reload).
   After any `ChatArea.render` they are found again by text, nearest their old
   offset (`locateTextSpan`); a quote that is gone keeps its list entry and is
-  still sent, without its number. Parallel quotes re-anchor within
-  their original lane. Incremental updates to a streaming answer can temporarily
-  displace the number until the next full render.
+  still sent. Parallel quotes re-anchor within their original lane.
 - The quote text comes from `chat/ui/selectionMarkdown.js` over a saved
   `range.cloneRange()`, built only when Add to chat is pressed
   (`ChatArea.buildSelectionMarkdown`), not `selection.toString()`. A range

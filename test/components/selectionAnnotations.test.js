@@ -42,6 +42,8 @@ test('annotations belong to their conversation and go out in order', () => withS
     assert.equal(annotations.hasAny(), true);
     assert.deepEqual(annotations.forSend(), {
         ids: [first.id, second.id],
+        sources: [first, second].map(note => ({ messageId: note.messageId, laneId: undefined,
+            offset: note.offset, length: note.text.length })),
         annotations: [{ quote: 'First quote', comment: 'Why?' }, { quote: 'Second quote', comment: '' }]
     });
     assert.equal(
@@ -52,7 +54,7 @@ test('annotations belong to their conversation and go out in order', () => withS
     assert.deepEqual(annotations.forSend().annotations, [{ quote: 'Other chat', comment: '' }]);
     app.current = null;
     assert.equal(annotations.hasAny(), false);
-    assert.deepEqual(annotations.forSend(), { ids: [], annotations: [] });
+    assert.deepEqual(annotations.forSend(), { ids: [], sources: [], annotations: [] });
 }));
 
 test('an accepted send clears only the annotations it carried', () => withStubs(() => {

@@ -8445,6 +8445,7 @@ class ChatApp {
             rawContent,
             composerText,
             annotationIds: annotations.ids,
+            annotationSources: annotations.sources,
             annotationLayout,
             files,
             searchEnabled: options.searchEnabled ?? this.searchEnabled,
@@ -8467,7 +8468,7 @@ class ChatApp {
                 this.elements.messagesContainer?.querySelector?.(':scope > [data-pdf-session]')?.dataset.pdfSession === sessionId;
             if ((pdfFollowUp || files.some(isPdfAttachment)) && this.chatArea && this.isViewingSession(sessionId)) {
                 submission.pdfPreview = { id: this.generateId(), role: 'user', model: submission.model,
-                    content: rawContent.trim(), annotationLayout, files: files.map(({ name, type, size }) => ({ name, type, size })) };
+                    content: rawContent.trim(), annotationLayout, annotationSources: annotations.sources, files: files.map(({ name, type, size }) => ({ name, type, size })) };
                 submission.controller.signal.addEventListener('abort', clearPdfIndicator, { once: true });
                 if (submission.consumeComposer && options.rawContent === undefined && options.files === undefined) {
                     submission.pdfDraft = this.buildCurrentChatbarState();
@@ -8703,7 +8704,10 @@ class ChatApp {
                 reasoningEnabled: submission.reasoningEnabled, reasoningEffort: submission.reasoningEffort,
                 memoryMode: Boolean(submission.memoryFeatureEnabled && submission.memoryMode) } };
             if (submission.pdfPreview) metadata.id = submission.pdfPreview.id;
-            if (submission.annotationLayout?.length) metadata.extra.annotationLayout = submission.annotationLayout;
+            if (submission.annotationLayout?.length) {
+                metadata.extra.annotationLayout = submission.annotationLayout;
+                metadata.extra.annotationSources = submission.annotationSources;
+            }
             if (hasFiles) {
                 // The files' bytes are saved with the message before decoding, so
                 // a reload or failed conversion keeps them retryable. Bytes, not
@@ -10259,7 +10263,10 @@ class ChatApp {
         const message = messages[messageIndex];
 
         // Update the message content and attachment set as one committed edit.
-        if (message.content !== newContent) delete message.annotationLayout;
+        if (message.content !== newContent) {
+            delete message.annotationLayout;
+            delete message.annotationSources;
+        }
         message.content = newContent;
         message.files = draftFiles.length > 0 ? draftFiles : null;
         delete message.pendingFileObjects;
