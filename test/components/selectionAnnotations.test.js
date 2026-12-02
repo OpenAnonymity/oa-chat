@@ -85,3 +85,40 @@ test('selection begins only inside a response in an open conversation', () => wi
     assert.equal(annotations.begin({ commonAncestorContainer: null }, 'text'), false);
     assert.equal(annotations.isBusy(), false);
 }));
+
+// An editor open when a render begins is settled when that render finishes.
+test('a re-render keeps a typed comment when its editor cannot reopen', () => withStubs(() => {
+    const { annotations, seed } = harness();
+    const pending = (sessionId, text) => ({
+        mode: 'new', text,
+        note: { sessionId, messageId: 'm1', text: 'Quoted', offset: 0, quote: 'Quoted', complete: true, comment: '', range: null }
+    });
+    annotations.resume = pending('s2', 'Typed in another chat');
+    annotations.refresh();
+    assert.equal(annotations.notes('s2').length, 0, 'only the end of a render settles the editor');
+    annotations.resumeField();
+    assert.deepEqual(annotations.notes('s2').map(note => note.comment), ['Typed in another chat']);
+    assert.equal(annotations.resume, null);
+
+    annotations.resume = pending('s1', 'Passage gone');
+    annotations.resumeField();
+    assert.deepEqual(annotations.notes('s1').map(note => note.comment), ['Passage gone']);
+
+    annotations.resume = pending('s1', '   ');
+    annotations.resumeField();
+    assert.equal(annotations.notes('s1').length, 1, 'an empty new card is dropped');
+
+    const saved = seed('s2', 'Saved quote', 'Old comment');
+    annotations.resume = { mode: 'edit', note: saved, text: 'New comment' };
+    annotations.resumeField();
+    assert.equal(saved.comment, 'New comment');
+    annotations.resume = { mode: 'edit', note: saved, text: '' };
+    annotations.resumeField();
+    assert.equal(saved.comment, '', 'a cleared comment is kept as cleared');
+
+    const removed = { ...saved, id: 999 };
+    annotations.resume = { mode: 'edit', note: removed, text: 'Too late' };
+    annotations.resumeField();
+    assert.equal(removed.comment, '', 'a note removed meanwhile is not revived');
+    assert.equal(annotations.isBusy(), false);
+}));

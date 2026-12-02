@@ -123,13 +123,9 @@ export default class ChatArea {
         messagesContainer.addEventListener('click', async (e) => {
             const source = e.target.closest('.sent-annotation-source');
             const summary = e.target.closest('details.sent-annotations > summary');
+            // Opening the chip only toggles it; a quote reveals its passage.
             if (source || summary) {
                 if (source) this.revealSentAnnotation(source);
-                else if (!summary.parentElement.open) {
-                    const entries = summary.parentElement.querySelectorAll('li');
-                    const only = entries.length === 1 && entries[0].querySelector('.sent-annotation-source');
-                    if (only) this.revealSentAnnotation(only);
-                }
                 return;
             }
 
@@ -639,7 +635,7 @@ export default class ChatArea {
             const markdown = this.buildSelectionMarkdown(candidate) || candidate.toString();
             return formatSelectionQuote(markdown) === formatSelectionQuote(quote);
         });
-        if (!annotations.highlight(range)) {
+        if (!annotations.highlight(range, { glide: true })) {
             const item = button.closest('li');
             item?.focus();
             item?.scrollIntoView({ block: 'nearest' });
@@ -1997,7 +1993,18 @@ export default class ChatArea {
      * 4. The typewriter's displayedLength is set to match the buffer content length,
      *    so only NEW content that arrives after the switch animates.
      */
+    // Every exit of a render, including early returns and errors, settles an
+    // annotation editor that was open when it began. A newer render owns it instead.
     async render() {
+        const generation = this.renderGeneration + 1;
+        try {
+            return await this.renderTranscript();
+        } finally {
+            if (generation === this.renderGeneration) this.annotations?.resumeField();
+        }
+    }
+
+    async renderTranscript() {
         this.turnReleaseWatch?.abort();
         this.turnReleaseWatch = null;
         // Increment render generation - used to cancel stale renders during rapid session switching

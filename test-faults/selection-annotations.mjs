@@ -12,8 +12,14 @@ try {
     await settled(page);
     const message = page.locator('.message-assistant .message-content p').filter({ hasText: quote }).first();
     const chip = page.locator('.annotation-chip');
-    async function annotate(comment, source = message, checkScrolling = false) {
+    async function annotate(comment, source = message, checkScrolling = false, finish = 'enter') {
         await source.scrollIntoViewIfNeeded();
+        // A reveal may still be gliding; measure only once the chat is still.
+        await page.waitForFunction(() => new Promise(resolve => {
+            const area = document.getElementById('chat-area');
+            const start = area.scrollTop;
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(area.scrollTop === start)));
+        }));
         const bounds = await source.evaluate(el => {
             const range = document.createRange();
             range.selectNodeContents(el);
@@ -63,6 +69,16 @@ try {
             await chip.click();
             assert.equal(await page.locator('.annotation-item-comment').innerText(), comment + '\nSecond line');
             await page.keyboard.press('Escape');
+        } else if (finish === 'outside') {
+            // Clicking away keeps a typed comment instead of discarding it.
+            await page.locator('#message-input').click();
+        } else if (finish === 'rerender') {
+            // A background re-render reopens the editor with the typing intact.
+            await page.evaluate(() => window.app.renderMessages());
+            await page.waitForFunction(text => document.querySelector('.annotation-field-input')?.value === text, comment);
+            assert.equal(await page.locator('.annotation-field').getAttribute('data-state'), 'open');
+            assert.deepEqual(await highlightedQuote(), [quote]);
+            await input.press('Enter');
         } else {
             await input.press('Enter');
         }
@@ -102,11 +118,25 @@ try {
     await annotate('Discard from the list');
     assert.equal(await page.locator('.annotation-source-overlay').count(), 0);
     await page.evaluate(() => { window.Highlight = window.savedHighlight; delete window.savedHighlight; });
+    // Opening the chip never moves the chat; the note reveals its passage.
     await chip.press('Enter');
+    assert.deepEqual(await highlightedQuote(), []);
+    await page.locator('.annotation-item-body').first().press('Enter');
     assert.deepEqual(await highlightedQuote(), [quote]);
     await page.getByRole('button', { name: 'Remove annotation 1' }).press('Enter');
     await chip.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#send-btn').isDisabled(), true);
+
+    await annotate('Kept by clicking away', message, false, 'outside');
+    await chip.press('Enter');
+    assert.equal(await page.locator('.annotation-item-comment').innerText(), 'Kept by clicking away');
+    await page.getByRole('button', { name: 'Remove annotation 1' }).press('Enter');
+    await chip.waitFor({ state: 'hidden' });
+    await annotate('Survives a re-render', message, false, 'rerender');
+    await chip.press('Enter');
+    assert.equal(await page.locator('.annotation-item-comment').innerText(), 'Survives a re-render');
+    await page.getByRole('button', { name: 'Remove annotation 1' }).press('Enter');
+    await chip.waitFor({ state: 'hidden' });
 
     await annotate('Initial comment');
     await annotate('Second note', page.locator('.message-assistant .message-content p').filter({ hasText: secondQuote }).first());
@@ -158,7 +188,15 @@ try {
     await page.waitForFunction(() => !CSS.highlights.has('oa-annotation-active'));
     await restored.locator('.sent-annotation-source').press('Enter');
     assert.deepEqual(await highlightedQuote(), [quote]);
+    await annotate('Draft for a changed reply');
     await message.evaluate(p => { p.textContent = 'A different response.'; });
+    // A draft whose passage is gone explains itself, like a sent note.
+    await chip.press('Enter');
+    await page.locator('.annotation-item-body').first().press('Enter');
+    await page.locator('#app-toast').filter({ hasText: 'The original passage is no longer available.' }).waitFor();
+    assert.deepEqual(await highlightedQuote(), []);
+    await page.getByRole('button', { name: 'Remove annotation 1' }).press('Enter');
+    await chip.waitFor({ state: 'hidden' });
     await restored.locator('.sent-annotation-source').press('Enter');
     assert.deepEqual(await highlightedQuote(), []);
     await page.reload();
