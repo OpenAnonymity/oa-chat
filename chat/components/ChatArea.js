@@ -64,6 +64,7 @@ export default class ChatArea {
             question: '',
             messageId: '',
             activeKey: '',
+            retryOnOpen: false,
             selectionRect: null,
             windowAnchor: null,
             abortController: null,
@@ -572,7 +573,7 @@ export default class ChatArea {
         window.getSelection()?.removeAllRanges();
         const key = this.getQuickAskKey(selectedText);
         const panel = this.ensureQuickAskWindow();
-        if (this.quickAsk.activeKey && this.quickAsk.activeKey === key) {
+        if (this.quickAsk.activeKey && this.quickAsk.activeKey === key && !this.quickAsk.retryOnOpen) {
             panel.classList.remove('hidden');
             showSurface(panel);
             panel.setAttribute('aria-hidden', 'false');
@@ -587,6 +588,7 @@ export default class ChatArea {
         const requestId = this.quickAsk.activeRequestId;
         this.quickAsk.question = buildQuickAskQuestion(selectedText);
         this.quickAsk.activeKey = key;
+        this.quickAsk.retryOnOpen = false;
 
         panel.classList.remove('hidden');
             showSurface(panel);
@@ -708,6 +710,7 @@ export default class ChatArea {
 
     async startQuickAskRequest(requestId) {
         this.quickAsk.requestInFlight = true;
+        let hasAnswer = false;
         try {
             await this.app.inlineQuickAsk(this.quickAsk.selectedText, {
                 abortController: this.quickAsk.abortController,
@@ -717,6 +720,7 @@ export default class ChatArea {
                 },
                 onChunk: (content) => {
                     if (requestId !== this.quickAsk.activeRequestId) return;
+                    hasAnswer = Boolean(content);
                     this.updateQuickAskAnswer(content);
                 },
                 onReasoningChunk: (reasoning) => {
@@ -736,6 +740,8 @@ export default class ChatArea {
                 this.updateQuickAskStatus('stopped');
                 return;
             }
+            this.quickAsk.retryOnOpen = !hasAnswer && ['zdr_unavailable', 'quick_ask_model_unavailable',
+                'MODEL_TIER_CONFIG_UNAVAILABLE'].includes(error?.code);
             this.updateQuickAskError(error?.message || 'Quick ask failed.');
         } finally {
             if (requestId === this.quickAsk.activeRequestId) {

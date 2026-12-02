@@ -94,6 +94,8 @@ import {
     processMessagesForApi
 } from './domain/messageContent.js';
 import {
+    QUICK_ASK_MODEL_IDS,
+    hasLowQuickAskRates,
     buildQuickAskMessages,
     buildQuickAskQuestion,
     normalizeQuickAskSelection
@@ -9233,67 +9235,44 @@ class ChatApp {
         return (!hasAccessToken || isAccessExpired) ? 'requesting-key' : 'waiting-response';
     }
 
-    isQuickAskPinnedInstantModel(model, modelName = '') {
-        const id = String(model?.id || '').toLowerCase();
-        const name = String(modelName || model?.name || '').toLowerCase();
-        const isGpt = id.includes('openai/gpt') || name.includes('gpt');
-        const isInstant = name.includes('instant') || id.endsWith('-chat') || id.includes('-chat:');
-        return isGpt && isInstant;
-    }
-
-    getQuickAskPinnedInstantModel(defaults = {}, session = this.getCurrentSession()) {
-        const pinnedModelIds = Array.isArray(defaults.pinnedModels) ? defaults.pinnedModels : [];
-        for (const modelId of pinnedModelIds) {
-            const model = this.getModelsForSession(session).find(entry => entry.id === modelId);
+    async resolveModelForQuickAsk(session, signal) {
+        const models = this.filterDisabledModels(this.getModelsForSession(session), session);
+        const backendId = session.inferenceBackend || this.inferenceService.getDefaultBackendId();
+        let selectedModelEntry;
+        for (const id of QUICK_ASK_MODEL_IDS) {
+            const model = models.find(entry => entry.id === id);
             if (!model) continue;
-            const modelName = this.normalizeModelName(model.name || model.id) || model.name || model.id;
-            const modelNameFromId = this.normalizeModelName(modelId) || modelName;
-            if (this.isQuickAskPinnedInstantModel(model, modelName) ||
-                this.isQuickAskPinnedInstantModel({ id: modelId, name: modelNameFromId }, modelNameFromId)) {
-                return {
-                    model,
-                    modelName
-                };
+            const isFallback = id !== QUICK_ASK_MODEL_IDS[0];
+            if (isFallback && !hasLowQuickAskRates(model.pricing)) continue;
+
+            const privacyError = await zeroDataRetention.checkModel(id, backendId);
+            this.throwIfAborted(signal);
+            if (privacyError?.reason === 'model') continue;
+            if (privacyError) throw privacyError;
+
+            if (isFallback && this.usesTicketAccess(session)) {
+                try {
+                    const tickets = await this.inferenceService.getAccessTicketCost(session, {
+                        modelId: id, signal, forceRefresh: false
+                    });
+                    if (tickets !== 1) continue;
+                } catch (error) {
+                    if (error?.code === 'MODEL_TIER_UNAVAILABLE') continue;
+                    throw error;
+                }
             }
+            selectedModelEntry = model;
+            break;
         }
-        return null;
-    }
-
-    async resolveModelForQuickAsk(session) {
-        const defaults = this.modelConfiguration.getDefaultModelConfig(session);
-        const defaultModelId = defaults.defaultModelId || this.inferenceService.getDefaultModelId(session);
-        const instantModel = this.getQuickAskPinnedInstantModel(defaults, session);
-        let modelNameToUse = instantModel?.modelName ||
-            this.normalizeModelName(defaults.defaultModelName || defaultModelId) ||
-            defaults.defaultModelName ||
-            this.inferenceService.getDefaultModelName(session);
-
-        let selectedModelEntry = instantModel?.model ||
-            (defaultModelId
-                ? this.getModelsForSession(session).find(m => m.id === defaultModelId)
-                : null);
-
         if (!selectedModelEntry) {
-            selectedModelEntry = modelNameToUse
-                ? this.getModelsForSession(session).find(m => m.name === modelNameToUse)
-                : null;
+            const message = zeroDataRetention.isEnabled()
+                ? 'Ask could not find an available low-cost model with a zero data retention endpoint. Try again later.'
+                : 'Ask could not find an available low-cost model. Try again later.';
+            throw Object.assign(new Error(message), { code: 'quick_ask_model_unavailable' });
         }
-
-        if (!selectedModelEntry) {
-            const fallbackModel = this.getFallbackModelEntry(session);
-            if (fallbackModel) {
-                selectedModelEntry = fallbackModel;
-                modelNameToUse = this.normalizeModelName(fallbackModel.name);
-            }
-        }
-
-        if (!modelNameToUse || !selectedModelEntry) {
-            throw new Error('No models are available right now. Please add a model and try again.');
-        }
-
         const quickAskModel = {
             modelId: selectedModelEntry.id,
-            modelName: modelNameToUse
+            modelName: this.normalizeModelName(selectedModelEntry.name || selectedModelEntry.id, session)
         };
 
         if (this.isCouncilModeActive(session) && this.councilController) {
@@ -9489,14 +9468,9 @@ class ChatApp {
             throw error;
         }
 
-        const quickAskModel = await this.resolveModelForQuickAsk(session);
+        const quickAskModel = await this.resolveModelForQuickAsk(session, abortController.signal);
         const { modelId, modelName } = quickAskModel;
-        if (!zeroDataRetention.isReady() || zeroDataRetention.isEnabled()) {
-            const privacyError = await zeroDataRetention.checkModel(modelId,
-                session.inferenceBackend || this.inferenceService?.getDefaultBackendId?.() || 'openrouter');
-            this.throwIfAborted(abortController.signal);
-            if (privacyError) throw privacyError;
-        }
+        this.throwIfAborted(abortController.signal);
         await this.runtime.prepareTurn?.({ sessionId: session.id, signal: abortController.signal,
             onProgress: () => options.onStatus?.('requesting-key') });
         this.throwIfAborted(abortController.signal);

@@ -254,12 +254,104 @@ describe('ZDR send preflight and ownership', () => {
         assert.equal(checked, true);
     });
 
-    test('Quick Ask refuses its chosen model before runtime preparation or paid access', async () => {
+    const luna = { id: 'openai/gpt-6-luna', name: 'GPT-6 Luna' };
+    const small = { id: 'mistralai/mistral-small-3.2-24b-instruct', name: 'Mistral Small 3.2' };
+    const micro = { id: 'amazon/nova-micro-v1', name: 'Nova Micro' };
+    const lowRates = { prompt: '0.000000075', completion: '0.0000002' };
+
+    async function quickAskHarness(eligible) {
         const app = harness();
-        app.resolveModelForQuickAsk = async () => ({ modelId: 'test/blocked', modelName: 'Blocked model' });
+        app.state.models.push({...luna}, {...small, pricing: lowRates}, {...micro, pricing: lowRates});
+        app.modelConfiguration = { getDisabledModels: () => [] };
+        app.usesTicketAccess = session => session.inferenceBackend !== 'zkapi';
+        app.inferenceService = {
+            getDefaultBackendId: () => 'openrouter',
+            getAccessTicketCost: async () => 1
+        };
+        zeroDataRetention.configure({ fetchJson: async () => ({
+            data: eligible.map(model => ({ model_id: model.id, tag: 'safe/one', safety_retention: false }))
+        }) });
+        await zeroDataRetention.ensureCatalog({ force: true });
+        return app;
+    }
+
+    for (const backend of ['openrouter', 'zkapi']) {
+        for (const expected of [luna, small]) {
+            test(`Quick Ask uses ${expected.name} for access and inference on ${backend}`, async t => {
+                const app = await quickAskHarness([expected, micro]);
+                const session = app.getCurrentSession();
+                session.inferenceBackend = backend;
+                t.mock.method(chatDB, 'getSessionMessages', async () => []);
+                app.ensureQuickAskAccess = async (owner, model) => {
+                    assert.equal(owner, session);
+                    assert.deepEqual(model, { modelId: expected.id, modelName: expected.name });
+                    return session;
+                };
+                app.sanitizeMessagesForApi = app.processMessagesWithFiles = messages => messages;
+                app.generateId = () => 'ask';
+                app.inferenceService.getDisplayName = (_id, fallback) => fallback;
+                app.streamCompletionWithRuntime = async (messages, id, owner, onChunk) => {
+                    assert.equal(owner, session);
+                    assert.equal(id, expected.id);
+                    assert.match(messages.at(-1).content, /Explain this text/);
+                    assert.deepEqual(zeroDataRetention.applyToBody({ model: id }).provider.only, ['safe/one']);
+                    await onChunk('Answer');
+                    return { model: id };
+                };
+                assert.equal((await app.inlineQuickAsk('Explain this text')).content, 'Answer');
+                assert.equal(session.model, 'Allowed one');
+            });
+        }
+    }
+
+    test('Quick Ask skips disabled models, unverified prices and expensive catalog tiers', async () => {
+        const app = await quickAskHarness([luna, small, micro]);
+        app.modelConfiguration.getDisabledModels = () => [luna.id];
+        const model = app.state.models.find(entry => entry.id === small.id);
+        const session = app.getCurrentSession();
+        for (const pricing of [undefined, { prompt: '', completion: 0 }, { ...lowRates, overrides: [{ completion: 0.01 }] }]) {
+            model.pricing = pricing;
+            assert.equal((await app.resolveModelForQuickAsk(session)).modelId, micro.id);
+        }
+        model.pricing = lowRates;
+        app.inferenceService.getAccessTicketCost = async (_session, { modelId }) => modelId === small.id ? 5 : 1;
+        assert.equal((await app.resolveModelForQuickAsk(session)).modelId, micro.id);
+    });
+
+    test('Quick Ask with ZDR off prefers Luna without requiring a ZDR route', async () => {
+        const app = await quickAskHarness([micro]);
+        await zeroDataRetention.setEnabled(false);
+        assert.equal((await app.resolveModelForQuickAsk(app.getCurrentSession())).modelId, luna.id);
+    });
+
+    test('Quick Ask stops before paid access when only the main chat model qualifies for ZDR', async () => {
+        const app = await quickAskHarness([{ id: 'test/one' }]);
         app.runtime.prepareTurn = async () => assert.fail('must not prepare paid turn');
         app.ensureQuickAskAccess = async () => assert.fail('must not acquire access');
-        await assert.rejects(app.performInlineQuickAsk('Explain this text', { sessionId: 'one' }), error => error.reason === 'model');
+        await assert.rejects(app.inlineQuickAsk('Explain this text'), { code: 'quick_ask_model_unavailable' });
+    });
+
+    test('an unavailable Ask model survives rerenders and reopening the selection retries it once', async () => {
+        const area = Object.create(ChatArea.prototype);
+        const panel = { classList: { remove() {} }, setAttribute() {}, querySelector: () => ({}) };
+        area.quickAsk = { window: panel, activeKey: 'one::message::phrase', activeRequestId: 1,
+            messageId: 'message', selectedText: 'phrase' };
+        area.app = {
+            getCurrentSession: () => ({ id: 'one' }),
+            inlineQuickAsk: async () => { throw Object.assign(new Error('Unavailable'), { code: 'quick_ask_model_unavailable' }); }
+        };
+        area.updateQuickAskError = message => assert.equal(message, 'Unavailable');
+        await area.startQuickAskRequest(1);
+        assert.equal(area.shouldPreserveQuickAskWindowForRender('one'), true);
+        window.getSelection = () => null;
+        area.ensureQuickAskWindow = () => panel;
+        area.updateQuickAskLayerState = area.positionQuickAskWindow = () => {};
+        area.updateQuickAskAnswer = area.updateQuickAskCitations = area.updateQuickAskReasoning = () => {};
+        const requests = [];
+        area.startQuickAskRequest = id => requests.push(id);
+        area.openQuickAskWindow();
+        area.openQuickAskWindow();
+        assert.deepEqual(requests, [2]);
     });
 });
 
