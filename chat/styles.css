@@ -1467,19 +1467,18 @@ html.switching-theme *::after {
     transition: background-color 150ms ease;
 }
 
-.annotation-chip-group:has(.annotation-chip-remove) .annotation-chip { padding-right: 2px; }
 .annotation-chip-remove {
-    display: grid;
+    display: none;
     place-items: center;
-    width: 26px;
+    width: 24px;
     height: 28px;
     margin-right: 1px;
     border-radius: 9px;
 }
 .annotation-chip-remove svg {
-    width: 20px;
-    height: 20px;
-    padding: 4px;
+    width: 14px;
+    height: 14px;
+    padding: 2px;
     border-radius: 50%;
     background: hsl(var(--color-foreground));
     color: hsl(var(--color-background));
@@ -1491,11 +1490,17 @@ html.switching-theme *::after {
 }
 
 @media (hover: hover) {
+    .annotation-chip-group:hover .annotation-chip-remove {
+        display: grid;
+    }
     .annotation-chip:hover {
         background: hsl(var(--color-hover));
     }
 }
 
+html[data-keyboard-nav] .annotation-chip-group:focus-within .annotation-chip-remove {
+    display: grid;
+}
 
 .annotation-list {
     position: absolute;

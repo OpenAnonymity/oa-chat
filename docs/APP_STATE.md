@@ -5539,7 +5539,8 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   a click elsewhere cancels. Nothing is sent yet.
 - Passages stay unmarked while drafting. Opening a one-note chip or selecting
   a note scrolls to its source and highlights the range for three seconds.
-  A single draft has an × on the chip for direct removal. In the list,
+  A single draft reveals a small × on chip hover or keyboard focus. Touch
+  users can open the chip and remove the draft with the trash button. In the list,
   the selected text reveals its source, the pencil edits the comment, and
   the trash button removes only that entry. Removing the last entry returns
   focus to the composer and preserves the typed message.
