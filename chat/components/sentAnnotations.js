@@ -12,6 +12,61 @@ export function adjacentTurnRow(row, direction) {
     return next;
 }
 
+// Match against the rendered answer on this device, including historical replies.
+// A tie or a weak match leaves the annotation in its disclosure.
+const COMMON_WORDS = new Set('a an and are as at be been but by can could did do does for from had has have how i if in into is it its me more my of on or our please should so than that the their them then there these they this those to us was we were what when which who why will with would you your'.split(' '));
+const PASSAGE = 'p, li, td, th, dd, dt, h1, h2, h3, h4, h5, h6';
+
+function words(text) {
+    return text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function replyPassages(answer) {
+    const texts = new Map();
+    const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (parent.closest('pre, button, [aria-hidden="true"], .katex-mathml, .sent-annotation-ref')) continue;
+        const block = parent.closest(PASSAGE);
+        const host = block && answer.contains(block) ? block : answer;
+        if (!texts.has(host)) texts.set(host, []);
+        texts.get(host).push(node.nodeValue);
+    }
+    return Array.from(texts, ([host, parts]) => {
+        const tokens = words(parts.join(''));
+        return { host, phrase: ' ' + tokens.join(' ') + ' ', terms: new Set(tokens) };
+    });
+}
+
+function matchingPassage(passages, item) {
+    const parts = ['blockquote', 'p'].map(selector => words(item.querySelector(selector)?.textContent || ''));
+    const terms = new Set(parts.flat().filter(word => !COMMON_WORDS.has(word)));
+    if (!terms.size) return null;
+    const phrases = parts.filter((tokens, index) => {
+        const meaningful = tokens.filter(word => !COMMON_WORDS.has(word));
+        // A short selected name can identify its passage. A one-word comment
+        // like "Explain" cannot identify what the user wanted explained.
+        return meaningful.length >= (index === 0 ? 1 : 2);
+    }).map(tokens => ' ' + tokens.join(' ') + ' ');
+    let best = null;
+    let bestScore = 0;
+    for (const passage of passages) {
+        let shared = 0;
+        for (const word of terms) if (passage.terms.has(word)) shared++;
+        const exact = phrases.some(phrase => passage.phrase.includes(phrase));
+        if (!exact && shared < 2) continue;
+        // An explicit quotation outranks partial overlap with another passage.
+        const score = shared + (exact ? terms.size + 1 : 0);
+        if (score > bestScore) {
+            bestScore = score;
+            best = passage.host;
+        } else if (score === bestScore) {
+            best = null;
+        }
+    }
+    return best;
+}
+
 // The label is painted by CSS so copying or selecting answer text excludes it.
 export function linkReplyAnnotations(row) {
     const prompt = adjacentTurnRow(row, 'previousElementSibling');
@@ -21,9 +76,10 @@ export function linkReplyAnnotations(row) {
     const answers = synthesis ? [synthesis] : row.querySelectorAll('.message-assistant .message-content');
     for (const answer of answers) {
         if (!answer.textContent.trim() || answer.querySelector('.sent-annotation-ref')) continue;
-        const tail = answer.lastElementChild;
-        const host = tail?.tagName === 'P' ? tail : answer;
+        const passages = replyPassages(answer);
         for (const item of details.querySelectorAll('[data-annotation-number]')) {
+            const host = matchingPassage(passages, item);
+            if (!host) continue;
             const link = document.createElement('a');
             const itemId = item.id;
             link.className = 'sent-annotation-ref';
@@ -50,7 +106,7 @@ export function linkReplyAnnotations(row) {
                     disclosure.open = true;
                 }
             });
-            host.appendChild(link);
+            host.insertBefore(link, host.querySelector(':scope > ul, :scope > ol'));
         }
     }
 }

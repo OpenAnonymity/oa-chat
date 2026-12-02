@@ -1287,16 +1287,15 @@ html.switching-theme *::after {
 
 /* ---- "Add to chat" annotations (components/selectionAnnotations.js) ---- */
 
-/* Comment field: opens where the selection pill was. Fully rounded so the
-   28px send button (OA's composer send) sits concentric: 21px radius - 1px
-   border - 6px inset = 14px. */
+/* Anchored comment card. The checkmark stays below the growing textarea. */
 .annotation-field {
     position: fixed;
     z-index: 46;
-    width: min(320px, calc(100vw - 16px));
-    height: calc(2.5rem + 2px);
+    width: min(296px, calc(100vw - 16px));
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 8px 8px;
     border-radius: 21px;
     border: 1px solid hsl(var(--color-border));
     background: hsl(var(--color-popover) / 0.96);
@@ -1324,10 +1323,13 @@ html.switching-theme *::after {
 }
 
 .annotation-field-input {
-    flex: 1;
     min-width: 0;
-    height: 100%;
-    padding: 0 0.5rem 0 1rem;
+    min-height: 3rem;
+    max-height: min(12rem, 40dvh);
+    padding: 0 8px;
+    resize: none;
+    overflow-y: auto;
+    line-height: 1.5rem;
     border: 0;
     outline: none;
     background: transparent;
@@ -1347,7 +1349,7 @@ html.switching-theme *::after {
     place-items: center;
     width: 28px;
     height: 28px;
-    margin-right: 6px;
+    align-self: flex-end;
     border-radius: 14px;
     background: hsl(var(--color-primary));
     color: hsl(var(--color-primary-foreground));
@@ -1368,10 +1370,6 @@ html.switching-theme *::after {
 
 /* Touch: 16px text so iOS does not zoom on focus, and a bigger target. */
 @media (pointer: coarse) {
-    .annotation-field {
-        height: calc(2.75rem + 2px);
-        border-radius: 23px;
-    }
     .annotation-field-input {
         font-size: 16px;
     }
@@ -1383,7 +1381,18 @@ html.switching-theme *::after {
 }
 
 ::highlight(oa-annotation-active) {
-    background-color: hsl(var(--blue-500) / 0.25);
+    background-color: hsl(var(--blue-500) / 0.35);
+}
+.annotation-source-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.35;
+}
+.annotation-source-overlay > span {
+    position: absolute;
+    background: hsl(var(--blue-500));
 }
 
 /* Sent annotations stay with their prompt, including after a reload. */
@@ -1391,19 +1400,25 @@ html.switching-theme *::after {
     max-width: 100%;
     font-size: 0.875rem;
 }
+/* Same shape as the composer's draft chip (.annotation-chip-group). */
 .sent-annotations > summary {
     display: flex;
     align-items: center;
-    gap: 0.375rem;
+    gap: 6px;
     width: max-content;
+    height: 32px;
+    box-sizing: border-box;
     margin-inline-start: auto;
-    padding: 0.375rem 0.75rem;
+    padding: 0 10px;
     border: 1px solid hsl(var(--color-border));
-    border-radius: 999px;
+    border-radius: 10px;
     background: hsl(var(--color-background));
     color: hsl(var(--color-foreground));
+    font-size: 0.8125rem;
     font-weight: 400;
-    line-height: 1.25rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     cursor: pointer;
     list-style: none;
 }
@@ -1554,26 +1569,31 @@ html[data-keyboard-nav] .annotation-chip-group:focus-within .annotation-chip-rem
     font-variant-numeric: tabular-nums;
 }
 
-.annotation-item-caption {
-    display: block;
-    margin-bottom: 2px;
-    font-size: 0.8125rem;
-    line-height: 1.4;
-    color: hsl(var(--color-muted-foreground));
-}
-
 .annotation-item-body, .sent-annotation-source {
     min-width: 0;
     text-align: start;
     cursor: pointer;
 }
-.sent-annotation-source { white-space: pre-wrap; }
+.sent-annotation-source {
+    white-space: pre-wrap;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 3px;
+    transition: color 120ms ease, text-decoration-color 120ms ease;
+}
+@media (hover: hover) {
+    .sent-annotation-source:hover {
+        color: hsl(var(--color-foreground));
+        text-decoration-color: hsl(var(--color-muted-foreground) / 0.5);
+    }
+}
 
+/* Quote muted, comment in full color: the same emphasis as a sent note. */
 .annotation-item-quote {
     margin: 0;
     font-size: 0.8125rem;
     line-height: 1.4;
-    color: hsl(var(--color-popover-foreground));
+    color: hsl(var(--color-muted-foreground));
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -1584,10 +1604,11 @@ html[data-keyboard-nav] .annotation-chip-group:focus-within .annotation-chip-rem
 
 .annotation-item-comment {
     display: block;
-    margin: 3px 0 0;
-    font-size: 0.78rem;
+    white-space: pre-wrap;
+    margin: 2px 0 0;
+    font-size: 0.8125rem;
     line-height: 1.4;
-    color: hsl(var(--color-muted-foreground));
+    color: hsl(var(--color-popover-foreground));
     overflow-wrap: break-word;
 }
 

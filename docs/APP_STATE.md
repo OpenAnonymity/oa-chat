@@ -5533,18 +5533,41 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   inset; the pill's `overflow: hidden` rounds the outer corners) with a
   full-height hairline divider. Ask is unchanged (`.quick-ask-ask-btn`).
 - "Add to chat" (`ChatArea.addSelectionToChat` → `components/selectionAnnotations.js`)
-  opens a 320px comment field where the pill was ("Add an optional comment…",
-  OA's 28px arrow-up send button, fully rounded so the button is concentric).
-  Enter or the button adds the annotation, with or without a comment; Esc or
-  a click elsewhere cancels. Nothing is sent yet.
-- Passages stay unmarked while drafting. Opening a one-note chip or selecting
-  a note scrolls to its source and highlights the range for three seconds.
-  A single draft reveals a small × on chip hover or keyboard focus. The chip
-  reserves room for the × and keeps the same background and width. Touch
-  users can open the chip and remove the draft with the trash button. In the list,
-  the selected text reveals its source, the pencil edits the comment, and
-  the trash button removes only that entry. Removing the last entry returns
+  opens a multiline comment card anchored to the selection. The selection toolbar
+  follows its passage on scroll and reappears when the passage scrolls back into
+  view. The card wraps and grows with its text and is clamped inside the chat
+  area (never over the header) when its passage scrolls away. The source remains
+  highlighted while the card is open. Browsers without CSS Custom Highlights paint
+  the visible selection rectangles separately so typing keeps its caret.
+  Shift+Enter adds a line. Enter or the checkmark saves the annotation, with or
+  without a comment. Esc discards it; a click elsewhere saves what was typed
+  (in edit mode, a cleared comment too) and dismisses only an empty new card.
+  Because that click commits first, pressing Send with a typed card open sends
+  the note with the message. A full `ChatArea.render` keeps the card:
+  `beforeRender` stores the mode, note and typed text, and `render()` (a
+  wrapper around `renderTranscript`) calls `resumeField` once in a `finally`,
+  for its own generation only, so early returns and errors never leave a stored
+  card to reopen later. It reopens on the re-found passage (capped quotes are
+  found by their selected text via `draftRange`), or saves the typing as a note
+  if the passage is gone or another chat is open. Only edit mode falls back to
+  the chip as its anchor. The card stays between the header and the composer
+  and inside the chat area horizontally. Edit mode labels the dialog "Edit
+  annotation". Nothing is sent yet.
+- Saved passages are unmarked. Opening a chip (draft or sent, any count) only
+  toggles its list and never moves the chat. Selecting a note's quote glides to
+  its source (`highlight(…, { glide: true })`; instant under reduced motion and for
+  every programmatic scroll, such as reopening an editor) and highlights it for three seconds;
+  if the passage is gone, drafts and sent notes both toast "The original passage
+  is no longer available." A single draft reveals a small × on chip hover or
+  keyboard focus. The chip reserves room for the × and keeps the same background
+  and width. Touch users can open the chip and remove the draft with the trash
+  button. In the list, the quote reveals its source, the pencil edits the comment,
+  and the trash button removes only that entry. Removing the last entry returns
   focus to the composer and preserves the typed message.
+- Draft and sent notes share one look: the chip is the same 32px, 10px-radius,
+  13px tabular-number shape, and in both lists the quote is muted while the
+  comment is full color. Clickable sent quotes darken and underline on hover;
+  quotes without a saved locator stay plain.
 - On a composer send, `ChatApp.sendMessage` builds the content with
   `composeAnnotatedMessage` (`domain/quickAsk.js`): each quote as a Markdown
   quote (`formatSelectionQuote`), its comment, then the typed text. Sends with
@@ -5556,8 +5579,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   and redacted previews. A failed or superseded scrub preserves the draft.
   A background send consumes only the annotation versions it captured.
 - After sending, the user row shows a right-aligned, expandable annotation
-  count and the separate typed prompt, if any. Numbered links at the end of
-  the reply open and focus the matching quote and comment. The stored prompt
+  count and the separate typed prompt, if any. Numbered links appear beside
+  the paragraph, list entry or table cell that matches the quote or comment.
+  The client compares whole phrases and shared terms separately in each answer.
+  Ambiguous or unmatched notes remain available in the count chip. The stored prompt
   and provider payload still contain the full text. Only section lengths are
   used to fold the prompt. New sends also retain the source message ID,
   optional Parallel lane, offset and selection length for navigation. A source

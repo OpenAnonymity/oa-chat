@@ -14,7 +14,7 @@ import { locateTextSpan } from '../domain/quickAsk.js';
 
 const ACTIVE_HIGHLIGHT = 'oa-annotation-active';
 
-const SEND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" /></svg>';
+const CHECK_ICON = '<svg fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" width="16" height="16" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4.5 4.5L19 7"/></svg>';
 
 const CLOSE_ICON = '<path stroke-linecap="round" d="m6 6 12 12M18 6 6 18"/>';
 const PENCIL_ICON = '<path stroke-linecap="round" stroke-linejoin="round" d="m15 5 4 4M3.5 20.5l4.9-1.1L20 7.8a2.8 2.8 0 0 0-4-4L4.5 15.4z"/>';
@@ -58,7 +58,9 @@ export default class SelectionAnnotations {
         this.chipRow = null;
         this.list = null;
         this.highlightTimer = null;
+        this.editHighlightOverlay = null;
         this.nativeRange = null;
+        this.resume = null;
         this.listenersBound = false;
     }
 
@@ -97,7 +99,7 @@ export default class SelectionAnnotations {
         const notes = this.bySession.get(sessionId);
         if (!notes?.length) return;
         const remove = new Set(ids || notes.map(note => note.id));
-        this.clearHighlight();
+        if (!this.editing && sessionId === this.currentSessionId()) this.clearHighlight();
         const kept = notes.filter(note => !remove.has(note.id));
         if (kept.length) this.bySession.set(sessionId, kept);
         else this.bySession.delete(sessionId);
@@ -112,7 +114,13 @@ export default class SelectionAnnotations {
         this.refresh();
     }
 
+    // A re-render replaces the passage under an open editor. Keep what was
+    // typed and reopen it on the re-found passage once the render settles.
     beforeRender() {
+        if (this.editing) {
+            const { mode, note } = this.editing;
+            this.resume = { mode, note, text: this.fieldInput.value };
+        }
         this.closeField();
         this.toggleList(false);
         this.clearHighlight();
@@ -122,6 +130,31 @@ export default class SelectionAnnotations {
     refresh() {
         this.renderComposer();
         this.app.updateInputState?.();
+    }
+
+    // Called once by ChatArea.render when it finishes, whatever path it took,
+    // so a stored editor never reopens later from an unrelated refresh.
+    resumeField() {
+        const resume = this.resume;
+        this.resume = null;
+        if (!resume || this.editing) return;
+        const { mode, note, text } = resume;
+        const here = note.sessionId === this.currentSessionId();
+        if (mode === 'edit' && !this.notes(note.sessionId).includes(note)) return;
+        const range = here ? this.draftRange(note) : null;
+        if (range || (mode === 'edit' && here)) {
+            note.range = range;
+            this.openField({ mode, note, fallbackAnchor: mode === 'edit' ? this.chipRow : undefined }, text);
+        } else if (mode === 'new' ? text.trim() : text.trim() !== note.comment) {
+            // The passage is gone (or another chat is open): keep the note rather than the typing.
+            this.editing = { mode, note };
+            this.commit({ focus: false, text });
+        }
+    }
+
+    // A capped quote is still on screen in full; find it by its selected text.
+    draftRange(note) {
+        return this.findRange(note.complete === false ? { ...note, complete: true } : note);
     }
 
     reposition() {
@@ -167,15 +200,14 @@ export default class SelectionAnnotations {
 
     edit(note) {
         this.toggleList(false);
-        note.range = this.findRange(note);
-        this.highlight(note.range);
+        note.range = this.draftRange(note);
         this.openField({ mode: 'edit', note, fallbackAnchor: this.chipRow }, note.comment);
     }
 
-    commit() {
+    commit({ focus = true, text } = {}) {
         const editing = this.editing;
         if (!editing) return;
-        const comment = this.fieldInput.value.trim();
+        const comment = (text ?? this.fieldInput?.value ?? '').trim();
         if (editing.mode === 'new') {
             const note = { ...editing.note, range: null, id: this.nextId++, comment };
             const notes = this.bySession.get(note.sessionId) || [];
@@ -190,7 +222,7 @@ export default class SelectionAnnotations {
             this.closeField();
             this.refresh();
         }
-        this.app.elements?.messageInput?.focus({ preventScroll: true });
+        if (focus) this.app.elements?.messageInput?.focus({ preventScroll: true });
     }
 
     cancel() {
@@ -215,12 +247,13 @@ export default class SelectionAnnotations {
         field.setAttribute('role', 'dialog');
         field.setAttribute('aria-label', 'Add to chat');
         field.innerHTML = `
-            <input type="text" class="annotation-field-input" placeholder="Add an optional comment…" aria-label="Optional comment" enterkeyhint="send" autocomplete="off" spellcheck="true">
-            <button type="button" class="annotation-field-send" aria-label="Add to chat">${SEND_ICON}</button>
+            <textarea rows="2" class="annotation-field-input" placeholder="Add an optional comment…" aria-label="Optional comment" autocomplete="off" spellcheck="true"></textarea>
+            <button type="button" class="annotation-field-send" aria-label="Save annotation" title="Save annotation">${CHECK_ICON}</button>
         `;
-        this.fieldInput = field.querySelector('input');
+        this.fieldInput = field.querySelector('textarea');
+        this.fieldInput.addEventListener('input', () => this.sizeField());
         this.fieldInput.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' && !event.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
                 this.commit();
             } else if (event.key === 'Escape') {
@@ -243,9 +276,16 @@ export default class SelectionAnnotations {
     bindListeners() {
         if (this.listenersBound) return;
         this.listenersBound = true;
+        // A touch pan begins with pointerdown but does not generate a click.
+        // Clicking away keeps what was typed (including a cleared comment when
+        // editing); only Esc discards it. An empty new card is simply dismissed.
+        document.addEventListener('click', (event) => {
+            if (!this.editing || this.field?.contains(event.target)) return;
+            if (this.editing.mode === 'edit' || this.fieldInput.value.trim()) this.commit({ focus: false });
+            else this.cancel();
+        }, true);
         document.addEventListener('pointerdown', (event) => {
             const target = event.target;
-            if (this.editing && !this.field?.contains(target)) this.cancel();
             if (this.list?.dataset.state === 'open' && !this.list.contains(target) && !target.closest?.('.annotation-chip')) {
                 this.toggleList(false);
             }
@@ -255,7 +295,14 @@ export default class SelectionAnnotations {
             this.toggleList(false);
             this.chipRow?.querySelector('.annotation-chip')?.focus();
         });
-        window.addEventListener('resize', () => this.placeField());
+        window.addEventListener('resize', () => this.sizeField());
+    }
+
+    sizeField() {
+        if (!this.editing) return;
+        this.fieldInput.style.height = 'auto';
+        this.fieldInput.style.height = `${this.fieldInput.scrollHeight}px`;
+        this.placeField();
     }
 
     openField(editing, text = '') {
@@ -263,7 +310,9 @@ export default class SelectionAnnotations {
         this.editing = editing;
         this.fieldInput.value = text;
         this.fieldInput.placeholder = editing.mode === 'edit' ? 'Edit comment…' : 'Add an optional comment…';
-        this.placeField();
+        field.setAttribute('aria-label', editing.mode === 'edit' ? 'Edit annotation' : 'Add to chat');
+        this.highlight(editing.note.range, { editing: true, scroll: editing.mode === 'edit' });
+        this.sizeField();
         field.dataset.state = 'open';
         this.fieldInput.focus({ preventScroll: true });
         this.fieldInput.setSelectionRange(text.length, text.length);
@@ -279,7 +328,8 @@ export default class SelectionAnnotations {
     }
 
     // Same anchor rule as the selection pill: centred above the text, or
-    // below it when there is no room, kept inside the viewport.
+    // below it when there is no room, kept inside the chat area so it never
+    // covers the header when its passage scrolls away.
     placeField() {
         const field = this.field;
         const range = this.editing?.note?.range;
@@ -293,13 +343,22 @@ export default class SelectionAnnotations {
         const margin = 8;
         const width = field.offsetWidth || 320;
         const height = field.offsetHeight || 42;
+        // Bounds: the visible transcript, between the header and the composer.
+        const area = this.app.elements?.chatArea?.getBoundingClientRect?.();
+        const composerTop = this.app.elements?.inputCard?.getBoundingClientRect?.().top;
+        const topEdge = Math.max(0, area?.top ?? 0) + margin;
+        const bottomEdge = Math.min(window.innerHeight, area?.bottom ?? window.innerHeight,
+            composerTop > topEdge ? composerTop : Infinity) - margin;
+        const leftEdge = Math.max(0, area?.left ?? 0) + margin;
+        const rightEdge = Math.min(window.innerWidth, area?.right ?? window.innerWidth) - margin;
         const centerX = rect.left + rect.width / 2;
-        const left = Math.min(Math.max(margin, centerX - width / 2), window.innerWidth - width - margin);
-        const above = rect.top - height - margin > margin;
-        const top = above ? rect.top - height - margin : Math.min(rect.bottom + margin, window.innerHeight - height - margin);
+        const left = Math.min(Math.max(leftEdge, centerX - width / 2), Math.max(leftEdge, rightEdge - width));
+        const above = rect.top - height - margin >= topEdge;
+        const top = Math.min(above ? rect.top - height - margin : rect.bottom + margin, bottomEdge - height);
         field.style.setProperty('--annotation-origin', `${Math.round(centerX - left)}px ${above ? '100%' : '0%'}`);
         field.style.left = `${Math.round(left)}px`;
-        field.style.top = `${Math.round(Math.max(margin, top))}px`;
+        field.style.top = `${Math.round(Math.max(topEdge, top))}px`;
+        if (this.editHighlightOverlay && isLive(range)) this.paintEditHighlight(range);
     }
 
     // ---- on-demand source highlighting ------------------------------------
@@ -330,6 +389,8 @@ export default class SelectionAnnotations {
 
     clearHighlight() {
         clearTimeout(this.highlightTimer);
+        this.editHighlightOverlay?.remove();
+        this.editHighlightOverlay = null;
         globalThis.CSS?.highlights?.delete(ACTIVE_HIGHLIGHT);
         if (this.nativeRange) {
             const selection = window.getSelection();
@@ -338,25 +399,55 @@ export default class SelectionAnnotations {
         }
     }
 
-    highlight(range) {
+    // Older browsers lose the native selection when typing into a textarea.
+    // Paint only visible rectangles, without moving the caret or wrapping chat text.
+    paintEditHighlight(range) {
+        const overlay = this.editHighlightOverlay;
+        const viewport = this.app.elements.chatArea.getBoundingClientRect();
+        const marks = document.createDocumentFragment();
+        for (const rect of range.getClientRects()) {
+            const left = Math.max(rect.left, viewport.left);
+            const right = Math.min(rect.right, viewport.right);
+            const top = Math.max(rect.top, viewport.top);
+            const bottom = Math.min(rect.bottom, viewport.bottom);
+            if (right <= left || bottom <= top) continue;
+            const mark = document.createElement('span');
+            Object.assign(mark.style, { left: left + 'px', top: top + 'px',
+                width: (right - left) + 'px', height: (bottom - top) + 'px' });
+            marks.appendChild(mark);
+        }
+        overlay.replaceChildren(marks);
+    }
+
+    // `glide` is for a reveal the user asked for; programmatic scrolls stay instant.
+    highlight(range, { editing = false, scroll = true, glide = false } = {}) {
         this.clearHighlight();
         if (!isLive(range)) return false;
         const area = this.app.elements.chatArea;
         const rect = range.getBoundingClientRect();
         const viewport = area.getBoundingClientRect();
-        if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+        if (scroll && (rect.top < viewport.top || rect.bottom > viewport.bottom)) {
+            // A glide keeps the reader oriented on the way to an earlier reply.
+            const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
             area.scrollBy({ top: rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2),
-                behavior: 'instant' });
+                behavior: glide && !reduce ? 'smooth' : 'instant' });
         }
         if (globalThis.CSS?.highlights && typeof Highlight === 'function') {
             CSS.highlights.set(ACTIVE_HIGHLIGHT, new Highlight(range));
+        } else if (editing) {
+            const overlay = document.createElement('div');
+            overlay.className = 'annotation-source-overlay';
+            overlay.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(overlay);
+            this.editHighlightOverlay = overlay;
+            // openField positions the editor and paints its source together.
         } else {
             const selection = window.getSelection();
             selection?.removeAllRanges();
             selection?.addRange(range);
             this.nativeRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
         }
-        this.highlightTimer = setTimeout(() => this.clearHighlight(), 3000);
+        if (!editing) this.highlightTimer = setTimeout(() => this.clearHighlight(), 3000);
         return true;
     }
 
@@ -426,14 +517,15 @@ export default class SelectionAnnotations {
             body.type = 'button';
             body.className = 'annotation-item-body';
             body.title = 'Show selected passage';
-            body.addEventListener('click', () => this.highlight(this.findRange(note)));
-            const caption = document.createElement('span');
-            caption.className = 'annotation-item-caption';
-            caption.textContent = 'Selected text:';
+            body.addEventListener('click', () => {
+                if (!this.highlight(this.draftRange(note), { glide: true })) {
+                    this.app.showToast?.('The original passage is no longer available.', 'info');
+                }
+            });
             const quote = document.createElement('span');
             quote.className = 'annotation-item-quote';
             quote.textContent = (note.complete === false ? note.quote : note.text).replace(/\s+/g, ' ').trim();
-            body.append(caption, quote);
+            body.appendChild(quote);
             if (note.comment) {
                 const comment = document.createElement('span');
                 comment.className = 'annotation-item-comment';
@@ -451,12 +543,9 @@ export default class SelectionAnnotations {
         if (!this.list) return;
         const open = (force ?? this.list.dataset.state !== 'open') && this.hasAny();
         this.list.dataset.state = open ? 'open' : 'closed';
-        this.clearHighlight();
-        if (open) {
-            const notes = this.notes();
-            if (notes.length === 1) this.highlight(this.findRange(notes[0]));
-            this.list.querySelector('.annotation-item-body')?.focus({ preventScroll: true });
-        }
+        if (!this.editing) this.clearHighlight();
+        // Opening never moves the chat; selecting a note reveals its passage.
+        if (open) this.list.querySelector('.annotation-item-body')?.focus({ preventScroll: true });
         this.chipRow?.querySelector('.annotation-chip')?.setAttribute('aria-expanded', String(open));
     }
 }

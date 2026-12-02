@@ -124,13 +124,9 @@ export default class ChatArea {
         messagesContainer.addEventListener('click', async (e) => {
             const source = e.target.closest('.sent-annotation-source');
             const summary = e.target.closest('details.sent-annotations > summary');
+            // Opening the chip only toggles it; a quote reveals its passage.
             if (source || summary) {
                 if (source) this.revealSentAnnotation(source);
-                else if (!summary.parentElement.open) {
-                    const entries = summary.parentElement.querySelectorAll('li');
-                    const only = entries.length === 1 && entries[0].querySelector('.sent-annotation-source');
-                    if (only) this.revealSentAnnotation(only);
-                }
                 return;
             }
 
@@ -464,14 +460,14 @@ export default class ChatArea {
         });
 
         window.addEventListener('resize', () => {
-            this.hideQuickAskPopover();
+            this.repositionSelectionToolbar();
             this.syncQuickAskWindowToScroll();
         });
         this.app.elements.chatArea?.addEventListener('scroll', () => {
-            this.hideQuickAskPopover();
+            this.repositionSelectionToolbar();
             this.syncQuickAskWindowToScroll();
             this.annotations?.reposition();
-        }, { passive: true });
+        }, { passive: true, capture: true });
     }
 
     getAssistantSelectionData() {
@@ -640,7 +636,7 @@ export default class ChatArea {
             const markdown = this.buildSelectionMarkdown(candidate) || candidate.toString();
             return formatSelectionQuote(markdown) === formatSelectionQuote(quote);
         });
-        if (!annotations.highlight(range)) {
+        if (!annotations.highlight(range, { glide: true })) {
             const item = button.closest('li');
             item?.focus();
             item?.scrollIntoView({ block: 'nearest' });
@@ -672,6 +668,14 @@ export default class ChatArea {
 
     positionQuickAskPopover(popover, rect) {
         const margin = 8;
+        const viewport = this.app.elements.chatArea.getBoundingClientRect();
+        const topEdge = Math.max(0, viewport.top);
+        const bottomEdge = Math.min(window.innerHeight, viewport.bottom);
+        const offscreen = rect.bottom <= topEdge || rect.top >= bottomEdge ||
+            rect.right <= viewport.left || rect.left >= viewport.right;
+        popover.style.visibility = offscreen ? 'hidden' : '';
+        popover.setAttribute('aria-hidden', String(offscreen));
+        if (offscreen) return;
         const width = popover.offsetWidth || 160;
         const height = popover.offsetHeight || 36;
         const centerX = rect.left + (rect.width / 2);
@@ -679,14 +683,27 @@ export default class ChatArea {
             Math.max(margin, centerX - (width / 2)),
             window.innerWidth - width - margin
         );
-        const top = rect.top - height - margin > margin
+        const top = rect.top - height - margin > topEdge
             ? rect.top - height - margin
             : rect.bottom + margin;
 
         Object.assign(popover.style, {
             left: `${left}px`,
-            top: `${Math.min(Math.max(margin, top), window.innerHeight - height - margin)}px`
+            top: `${Math.max(topEdge, Math.min(top, bottomEdge - height - margin))}px`
         });
+    }
+
+    repositionSelectionToolbar() {
+        const { popover, selectionRange } = this.quickAsk;
+        if (!popover || popover.classList.contains('hidden')) return;
+        if (!selectionRange?.commonAncestorContainer.isConnected || selectionRange.collapsed) {
+            this.hideQuickAskPopover();
+            return;
+        }
+        const rect = selectionRange.getBoundingClientRect();
+        this.quickAsk.selectionRect = rect;
+        this.positionQuickAskPopover(popover, rect);
+        this.updateQuickAskLayerState();
     }
 
     hideQuickAskPopover() {
@@ -1043,7 +1060,7 @@ export default class ChatArea {
     }
 
     updateQuickAskLayerState() {
-        const popoverVisible = this.quickAsk.popover && !this.quickAsk.popover.classList.contains('hidden');
+        const popoverVisible = this.quickAsk.popover?.getAttribute('aria-hidden') === 'false';
         const windowVisible = this.quickAsk.window && !this.quickAsk.window.classList.contains('hidden');
         document.body.classList.toggle('quick-ask-layer-active', Boolean(popoverVisible || windowVisible));
     }
@@ -1981,7 +1998,18 @@ export default class ChatArea {
      * 4. The typewriter's displayedLength is set to match the buffer content length,
      *    so only NEW content that arrives after the switch animates.
      */
+    // Every exit of a render, including early returns and errors, settles an
+    // annotation editor that was open when it began. A newer render owns it instead.
     async render() {
+        const generation = this.renderGeneration + 1;
+        try {
+            return await this.renderTranscript();
+        } finally {
+            if (generation === this.renderGeneration) this.annotations?.resumeField();
+        }
+    }
+
+    async renderTranscript() {
         this.turnReleaseWatch?.abort();
         this.turnReleaseWatch = null;
         // Increment render generation - used to cancel stale renders during rapid session switching
