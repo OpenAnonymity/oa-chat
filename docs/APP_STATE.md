@@ -5529,7 +5529,10 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
 ## 2026-11-30: "Add to chat" annotations beside Ask on selected response text
 
 - The selection popover (`ChatArea.ensureQuickAskPopover`) is one text-only
-  toolbar, "Add to chat" | "Ask". Each half fills edge to edge on hover (no
+  toolbar for dragged text, a double-clicked word or a selected paragraph.
+  A browser-generated trailing newline can put the DOM endpoint outside the
+  final reply. The toolbar clips it to the reply when the visible text agrees.
+  Each half ("Add to chat" or "Ask") fills edge to edge on hover (no
   inset; the pill's `overflow: hidden` rounds the outer corners) with a
   full-height hairline divider. Ask is unchanged (`.quick-ask-ask-btn`).
 - "Add to chat" (`ChatArea.addSelectionToChat` → `components/selectionAnnotations.js`)
