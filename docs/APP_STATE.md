@@ -8115,13 +8115,16 @@ Keep entries concise and factual. Prefer short bullets over long narratives.
   - `ChatApp.inlineQuickAsk(...)` appends the quick question to the sanitized
     current transcript in memory only. It reuses the current session backend,
     scrubber redaction, file-to-API processing, search and reasoning toggles,
-    and the current ephemeral access credential when one is active, but it
-    resolves inference to the first pinned GPT Instant model instead of the
-    session's selected model. If no pinned GPT Instant model is loaded, it falls
-    back through the normal pinned default path. For older sessions with a
+    and an eligible current ephemeral access credential. Ask prefers GPT-6 Luna
+    (`openai/gpt-6-luna`), followed by Mistral Small 3.2 and Amazon Nova Micro.
+    Fallbacks must have catalog rates at or below $0.10/M input and $0.50/M
+    output tokens in every listed tier. In ticket mode, fallback selection also
+    checks the one-ticket price. With ZDR enabled, each candidate needs an
+    eligible endpoint. Ask stops before requesting access if none qualifies.
+    Reopening an unavailable selection reruns these checks. For sessions with a
     missing or expired key, quick ask goes through the same
     `acquireAndSetAccess(...)` ticket redemption path as a normal send with a
-    model id override so ticket cost is based on the resolved instant model even
+    model id override so ticket cost is based on the resolved Ask model even
     when catalog display names differ from normalized names, shows the standard
     `Requesting ephemeral key` pending state, and re-checks the panel abort
     before inference begins. Access acquisition is keyed by backend, session,

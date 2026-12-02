@@ -78,6 +78,7 @@ export default class ChatArea {
             question: '',
             messageId: '',
             activeKey: '',
+            retryOnOpen: false,
             selectionRect: null,
             windowAnchor: null,
             abortController: null,
@@ -709,7 +710,7 @@ export default class ChatArea {
         window.getSelection()?.removeAllRanges();
         const key = this.getQuickAskKey(selectedText);
         const panel = this.ensureQuickAskWindow();
-        if (this.quickAsk.activeKey && this.quickAsk.activeKey === key) {
+        if (this.quickAsk.activeKey && this.quickAsk.activeKey === key && !this.quickAsk.retryOnOpen) {
             panel.classList.remove('hidden');
             showSurface(panel);
             panel.setAttribute('aria-hidden', 'false');
@@ -724,6 +725,7 @@ export default class ChatArea {
         const requestId = this.quickAsk.activeRequestId;
         this.quickAsk.question = buildQuickAskQuestion(selectedText);
         this.quickAsk.activeKey = key;
+        this.quickAsk.retryOnOpen = false;
 
         panel.classList.remove('hidden');
             showSurface(panel);
@@ -876,6 +878,9 @@ export default class ChatArea {
                 this.updateQuickAskStatus('stopped');
                 return;
             }
+            // Reopening a refused selection should recheck the current model and privacy settings.
+            this.quickAsk.retryOnOpen = !shown && ['zdr_unavailable', 'quick_ask_model_unavailable',
+                'MODEL_TIER_CONFIG_UNAVAILABLE'].includes(error?.code);
             // Same words as a reply row: the status by name, or the connection.
             const hadPartial = Boolean(shown.trim());
             const plain = transientFailureReply(error, { hadPartial })?.replace(/^\*\*Error:\*\*\s*/, '');

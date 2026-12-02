@@ -13,7 +13,7 @@ const key = () => ({
 const routes = [
     [/^POST \/api\/request_key/, () => key()],
     [/^GET \/chat\/pinned-models/, () => []],
-    [/^GET \/chat\/model-tickets/, () => ({ 'google/gemini-3.8-flash': 1, 'openai/gpt-6.1': 1 })],
+    [/^GET \/chat\/model-tickets/, () => ({ 'google/gemini-3.8-flash': 1, 'openai/gpt-6.1': 1, 'openai/gpt-6-luna': 1 })],
     [/^POST \/chat\/v1\/analytics/, () => ({})]
 ];
 

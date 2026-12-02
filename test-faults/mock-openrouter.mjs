@@ -19,7 +19,7 @@ const port = Number(process.env.OA_FAULTS_OPENROUTER_PORT || 8443);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*',
     'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-expose-headers': '*' };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const MODELS = ['google/gemini-3.8-flash', 'openai/gpt-6.1'];
+const MODELS = ['google/gemini-3.8-flash', 'openai/gpt-6.1', 'openai/gpt-6-luna'];
 
 let script = [{ kind: 'ok' }];
 let byModel = {};

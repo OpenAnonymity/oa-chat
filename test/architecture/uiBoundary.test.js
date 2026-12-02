@@ -1155,18 +1155,14 @@ test('inline quick ask preserves scrubber and session lifecycle constraints', ()
         'quick ask access acquisition should receive the panel abort signal'
     );
     assert.ok(
-        inlineQuickAskMatch[0].includes('const quickAskModel = await this.resolveModelForQuickAsk(session);') &&
+        inlineQuickAskMatch[0].includes('const quickAskModel = await this.resolveModelForQuickAsk(session, abortController.signal);') &&
         quickAskAccessMatch[0].includes('modelIdOverride: quickAskModel.modelId') &&
         quickAskAccessMatch[0].includes('modelNameOverride: quickAskModel.modelName'),
-        'quick ask should resolve the pinned instant model before key acquisition and use it for ticket cost'
+        'quick ask should resolve its model before key acquisition and use it for ticket cost'
     );
     assert.ok(
-        quickAskModelResolverMatch[0].includes('getDefaultModelConfig(session)') &&
-        appSource.includes('getQuickAskPinnedInstantModel') &&
-        appSource.includes('isQuickAskPinnedInstantModel') &&
-        appSource.includes("name.includes('instant')") &&
         !quickAskModelResolverMatch[0].includes('chatDB.saveSession'),
-        'quick ask model resolution should prefer pinned GPT instant without mutating the session model'
+        'quick ask model resolution should preserve the session model'
     );
     assert.ok(
         quickAskModelResolverMatch[0].includes('this.isCouncilModeActive(session)') &&
@@ -1176,7 +1172,7 @@ test('inline quick ask preserves scrubber and session lifecycle constraints', ()
         quickAskAccessMatch[0].includes('abortController.signal') &&
         appSource.includes('this.councilController.buildLaneSession(session, quickAskModel.laneId)') &&
         appSource.includes('this.councilController.buildLaneConversationMessages('),
-        'parallel quick ask should reuse primary lane access only when the pinned quick-ask model matches the primary lane'
+        'parallel quick ask should reuse primary lane access only when the resolved quick-ask model matches the primary lane'
     );
     assert.ok(
         inlineQuickAskMatch[0].includes('this.isAccessCreditExhaustedError(error)') &&

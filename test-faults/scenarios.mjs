@@ -13,6 +13,7 @@ import { startStack, script, providerLog, openChat, send, settled, view, root } 
 
 const GEMINI = 'google/gemini-3.8-flash';
 const OTHER = 'openai/gpt-6.1';
+const ASK = 'openai/gpt-6-luna';
 const OK = { kind: 'ok', text: 'Here is the answer from the mock provider.' };
 const http429 = seconds => ({ kind: 'http', status: 429, headers: { 'retry-after': String(seconds) } });
 
@@ -123,7 +124,7 @@ async function viaQuickAsk(browser, fault) {
     await script([OK]);
     await send(page, 'Give me something to select.');
     await settled(page);
-    await script([OK], { [GEMINI]: fault.steps });
+    await script([OK], { [ASK]: fault.steps });
     await openQuickAsk(page);
     const started = Date.now();
     await page.waitForTimeout(300);
@@ -133,7 +134,7 @@ async function viaQuickAsk(browser, fault) {
     }
     await page.waitForTimeout(300);
     const text = await page.evaluate(() => (window.app.chatArea.quickAsk.window?.querySelector('.quick-ask-mini-chat, .quick-ask-answer')?.innerText || '').replace(/\s+/g, ' ').trim());
-    return { page, context, events, seen: await view(page), log: await requestsTo(GEMINI), text };
+    return { page, context, events, seen: await view(page), log: await requestsTo(ASK), text };
 }
 
 const PATHS = {
@@ -203,19 +204,20 @@ async function stopDuringWait(browser, pathName) {
         await send(page, 'Keep this answer.');
         await settled(page);
     }
-    await script([OK], { [GEMINI]: [http429(5), OK] });
+    const model = pathName === 'quick-ask' ? ASK : GEMINI;
+    await script([OK], { [model]: [http429(5), OK] });
     if (pathName === 'regenerate') await page.locator('.regenerate-message-btn').last().click();
     else if (pathName === 'quick-ask') await openQuickAsk(page);
     else await send(page, 'Stop me while you wait.');
     const started = Date.now();
-    while ((await requestsTo(GEMINI)).length < 1 && Date.now() - started < 15000) await page.waitForTimeout(100);
+    while ((await requestsTo(model)).length < 1 && Date.now() - started < 15000) await page.waitForTimeout(100);
     await page.waitForTimeout(500);
     if (pathName === 'quick-ask') await page.locator('#new-chat-btn').click();
     else await page.locator('#send-btn').click();
     const seen = await settled(page);
     await page.waitForTimeout(7000); // past the maximum jittered wait
     const results = [];
-    const log = await requestsTo(GEMINI);
+    const log = await requestsTo(model);
     check(results, log.length === 1, 'Stop/leaving the chat during the wait sends nothing more', `${log.length}`);
     check(results, !/Too many requests|temporarily busy|Error/.test(seen.lastReply), 'a Stop is not shown as an error', seen.lastReply);
     if (pathName === 'regenerate') check(results, /Here is the answer/.test(seen.lastReply), 'Stop preserves the saved answer');
