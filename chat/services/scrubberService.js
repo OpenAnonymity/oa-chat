@@ -1,6 +1,7 @@
 import { localInferenceService } from '../../local_inference/index.js';
 import { chatDB } from '../db.js';
 import ticketClient from './ticketClient.js';
+import syncService from './encryptedSyncService.js';
 import {
     ALLOWED_CONFIDENTIAL_MODELS,
     DEFAULT_SCRUBBER_MODEL,
@@ -285,12 +286,24 @@ class ScrubberService {
      * Delegates to ticketClient for the actual request.
      * @returns {Promise<Object>} Key data with key, expires_at, etc.
      */
-    async requestConfidentialKey() {
-        const ticketCount = ticketClient.getTicketCount();
-        if (ticketCount < CONFIDENTIAL_KEY_TICKETS_REQUIRED) {
-            throw new Error(`Not enough tickets. Need ${CONFIDENTIAL_KEY_TICKETS_REQUIRED}, have ${ticketCount}`);
+    async requestConfidentialKey(signal) {
+        const expectedAccountId = syncService.getLocalAccountScope();
+        for (;;) {
+            try {
+                return await ticketClient.requestConfidentialApiKey(CONFIDENTIAL_KEY_TICKETS_REQUIRED, {
+                    beforeRequestSignal: signal, expectedAccountId
+                });
+            } catch (error) {
+                if (error.code === 'NO_TICKETS' || error.code === 'INSUFFICIENT_TICKETS') {
+                    throw new Error(`Not enough tickets. Need ${CONFIDENTIAL_KEY_TICKETS_REQUIRED}, have ${error.availableTickets}`);
+                }
+                if (error.code !== 'TICKET_USED' || !error.consumeTickets) throw error;
+                // Retry only after the locked wallet write confirms the refused ticket was archived.
+                if (!error.spentTicketsArchived) {
+                    throw new Error('Couldn’t update the tickets saved on this device. Please try again.');
+                }
+            }
         }
-        return ticketClient.requestConfidentialApiKey(CONFIDENTIAL_KEY_TICKETS_REQUIRED);
     }
 
     getSessionScrubberKeyInfo(session) {
@@ -317,7 +330,7 @@ class ScrubberService {
      * Keys are stored on the session object and persisted via chatDB.
      * @param {Object} session - The current chat session object
      */
-    async ensureApiKey(session, { onTicketSpent } = {}) {
+    async ensureApiKey(session, { onTicketSpent, signal } = {}) {
         if (!session) {
             throw new Error('No session available for scrubber key.');
         }
@@ -328,7 +341,7 @@ class ScrubberService {
         }
 
         try {
-            const keyData = await this.requestConfidentialKey();
+            const keyData = await this.requestConfidentialKey(signal);
             session.scrubberKey = keyData.key;
             session.scrubberKeyInfo = keyData;
             // UI feedback must never turn successful issuance into a failed request.
@@ -440,6 +453,7 @@ class ScrubberService {
             return { success: false, text: '' };
         }
         await this.ensureApiKey(session, options);
+        options.signal?.throwIfAborted();
 
         const request = buildResponsesRequest({
             model: this.getSelectedModel(),
@@ -458,23 +472,23 @@ class ScrubberService {
         return { success: true, text: redactedText || inputText };
     }
 
-    async restoreResponse({ originalPrompt, redactedPrompt, responseText, session }) {
+    async restoreResponse({ originalPrompt, redactedPrompt, responseText, session, signal }) {
         return this.restoreResponseWithPrompt(RESTORE_PROMPT_TEMPLATE, {
             original: originalPrompt,
             redacted: redactedPrompt,
             responseText
-        }, session);
+        }, session, signal);
     }
 
-    async restoreResponseWithContext({ originalContext, redactedContext, responseText, session }) {
+    async restoreResponseWithContext({ originalContext, redactedContext, responseText, session, signal }) {
         return this.restoreResponseWithPrompt(RESTORE_CONTEXT_PROMPT_TEMPLATE, {
             original: originalContext,
             redacted: redactedContext,
             responseText
-        }, session);
+        }, session, signal);
     }
 
-    async restoreResponseWithPrompt(promptTemplate, { original, redacted, responseText }, session) {
+    async restoreResponseWithPrompt(promptTemplate, { original, redacted, responseText }, session, signal) {
         const originalText = typeof original === 'string' ? original : '';
         const redactedText = typeof redacted === 'string' ? redacted : '';
         const responseBody = typeof responseText === 'string' ? responseText : '';
@@ -482,7 +496,8 @@ class ScrubberService {
             return { success: false, text: '' };
         }
 
-        await this.ensureApiKey(session);
+        await this.ensureApiKey(session, { signal });
+        signal?.throwIfAborted();
 
         const request = buildResponsesRequest({
             model: this.getSelectedModel(),

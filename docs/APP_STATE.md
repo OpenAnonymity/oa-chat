@@ -8111,6 +8111,12 @@ click target while the page scrolls.
 
 ## 2026-10-11: First-use scrub charge is reported with the result
 
+Local fix, December 4, 2026. When another device has already spent the first
+ticket, the Scrubber now requests its key with the next ticket in the same
+wallet. This also covers a restore that needs a fresh key. Only successful
+issuance triggers the one-ticket notice. An ordinary validation failure ends
+acquisition. A wallet that runs out reports the usual shortage.
+
 The confidential key behind the Scrubber costs one ticket, charged when the key
 is issued, before the scrub itself runs. The composer used to announce it at
 that moment with a second toast (`showToast`, which replaces the current
