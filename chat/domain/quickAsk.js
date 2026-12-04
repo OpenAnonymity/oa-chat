@@ -57,15 +57,14 @@ export function formatSelectionQuote(text) {
     return `${quoted.join('\n')}\n\n`;
 }
 
-// The message the model receives for "Add to chat" annotations: each quote,
+// The canonical user message for "Add to chat" annotations: each quote,
 // then its optional comment, then whatever was typed in the composer. With no
 // annotations the typed text is returned unchanged.
 export function composeAnnotatedMessage(annotations, text) {
     return buildAnnotatedMessage(annotations, text).content;
 }
 
-// Store only the lengths of the quoted and commented sections. History, exports
-// and inference keep one canonical prompt; the transcript can fold those sections.
+// Store section lengths so the transcript can fold the canonical user prompt.
 export function buildAnnotatedMessage(annotations, text) {
     const typed = String(text ?? '');
     const parts = [];
@@ -107,6 +106,24 @@ export function readSentAnnotations(content, layout) {
     }
     if (offset < content.length && !content.startsWith('\n\n', offset)) return null;
     return { notes, text: content.slice(offset + 2) };
+}
+
+// Number only the active request. An edited Memory prompt is authoritative:
+// add labels only if it still contains the complete, sanitized user prompt.
+export function annotationPromptForModel(message, requestText = message?.content) {
+    const content = message?.content;
+    const annotation = readSentAnnotations(content, message?.annotationLayout);
+    if (!annotation || typeof requestText !== 'string') return requestText;
+    const start = requestText.indexOf(content);
+    if (start < 0 || start !== requestText.lastIndexOf(content)) return requestText;
+
+    const notes = annotation.notes.map(({ quote, comment }, index) => {
+        const quoted = quote.split('\n').map(line => '> ' + line).join('\n');
+        return `Annotation ${index + 1}:\n${quoted}${comment ? '\n\n' + comment : ''}`;
+    });
+    const instruction = 'For this reply, put [Annotation N] immediately after the punctuation of the sentence that directly answers annotation N. Use the number listed below, once per answered note. If one sentence answers two notes, put both marks there. Keep marks out of headings, code and end-of-reply lists. Omit the mark for any note you do not answer.';
+    const numbered = [instruction, ...notes, annotation.text].filter(Boolean).join('\n\n');
+    return requestText.slice(0, start) + numbered + requestText.slice(start + content.length);
 }
 
 // Finds `needle` in text split across nodes (the text nodes of a rendered

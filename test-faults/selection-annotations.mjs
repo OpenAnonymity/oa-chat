@@ -212,7 +212,7 @@ try {
     assert.equal(await page.locator('.annotation-mark').count(), 0);
     assert.deepEqual(await highlightedQuote(), []);
     await page.locator('#message-input').fill('Explain this');
-    await script([{ kind: 'ok', text: quote + '\n\nHere is the explanation.' }]);
+    await script([{ kind: 'ok', text: quote + '\n\nHere is the explanation.[Annotation 1]' }]);
     await page.locator('#send-btn').click();
     const { saved } = await settled(page);
     assert.deepEqual(saved.filter(m => m.role === 'user').map(m => m.content),
@@ -247,7 +247,7 @@ try {
     });
     assert.equal(crossesTurns, false);
     await annotate('Only the annotation');
-    await script([{ kind: 'ok', text: quote + '\n\nHere is another thought.' }]);
+    await script([{ kind: 'ok', text: quote + '\n\nHere is another thought.[Annotation 1]' }]);
     await page.locator('#send-btn').click();
     await settled(page);
     await checkSentTurn('');
@@ -271,18 +271,36 @@ try {
     await annotate('Explain');
     await annotate('How do capacity payments work?', page.locator('.message-assistant p').filter({ hasText: secondQuote }).first());
     await annotate('Storage constraints', page.locator('.message-assistant p').filter({ hasText: 'A paragraph for scrolling.' }).first());
-    await script([{kind: 'ok', text: 'Let me explain. Capacity payments cover storage constraints.\n\n- Falling yields lift bond prices, despite storage constraints.\n\nA separate conclusion.'}]);
+    const nextPrompt = () => page.waitForRequest(req => req.method() === 'POST'
+        && new URL(req.url()).pathname.endsWith('/chat/completions')).then(req => req.postDataJSON().messages.at(-1).content);
+    const sentPrompt = nextPrompt();
+    await script([{kind: 'ok', text: '## Storage constraints [Annotation 2]\n\nYes, the contract pays for availability.[Annotation 2] The next sentence gives context.\n\n- The price goes up.[Annotation 1] It can later fall.\n\nA separate conclusion.[Annotation 1][Annotation 99] Example: `[Annotation 3]`.'}]);
     await page.locator('#send-btn').click();
     await settled(page);
+    const numbered = await sentPrompt;
+    assert.ok(numbered.includes('Annotation 2:\n> ' + secondQuote + '\n\nHow do capacity payments work?'));
     for (const reload of [false, true]) {
         if (reload) await page.reload();
         const answer = page.locator('.message-assistant .message-content').last();
         await answer.locator('li .sent-annotation-ref[aria-label="Annotation 1"]').waitFor();
-        assert.equal(await answer.locator('p:first-child .sent-annotation-ref').getAttribute('aria-label'), 'Annotation 2');
+        const second = answer.getByRole('link', { name: 'Annotation 2' });
+        assert.deepEqual(await second.evaluate(a => [a.previousSibling.textContent, a.nextSibling.textContent]),
+            ['Yes, the contract pays for availability.', ' The next sentence gives context.']);
+        assert.equal((await answer.locator('h2').innerText()).trim(), 'Storage constraints');
+        assert.equal(await answer.locator('code').innerText(), '[Annotation 3]');
+        assert.ok(!(await answer.innerText()).includes('[Annotation 99]'));
         assert.equal(await answer.locator('.sent-annotation-ref').count(), 2);
         assert.equal(await answer.locator('p:last-child .sent-annotation-ref').count(), 0);
     }
-    console.log('PASS persistent edit highlight, draft review, matched reply links, ambiguous notes and reload');
+    await script([{ kind: 'ok', text: 'A revised answer.[Annotation 3] More detail.' }]);
+    const retryPrompt = nextPrompt();
+    await page.locator('.regenerate-message-btn').last().click();
+    await settled(page);
+    assert.equal(await retryPrompt, numbered);
+    const revised = page.locator('.message-assistant .message-content').last();
+    await revised.getByRole('link', { name: 'Annotation 3' }).waitFor();
+    assert.equal(await revised.locator('.sent-annotation-ref').count(), 1);
+    console.log('PASS persistent edit highlight, draft review, model-placed sentence links, omitted notes and reload');
 } finally {
     await stack.stop();
 }

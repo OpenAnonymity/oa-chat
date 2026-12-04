@@ -5598,11 +5598,14 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
   and redacted previews. A failed or superseded scrub preserves the draft.
   A background send consumes only the annotation versions it captured.
 - After sending, the user row shows a right-aligned, expandable annotation
-  count and the separate typed prompt, if any. Numbered links appear beside
-  the paragraph, list entry or table cell that matches the quote or comment.
-  The client compares whole phrases and shared terms separately in each answer.
-  Ambiguous or unmatched notes remain available in the count chip. The stored prompt
-  and provider payload still contain the full text. Only section lengths are
+  count and the separate typed prompt, if any. For the active annotated request, the client numbers each
+  quote/comment and asks the model to put `[Annotation N]` immediately after the
+  sentence answering that note. The reply stores these readable marks in Markdown.
+  On completion and reload, the client turns the first valid prose mark for each
+  note into a link to that turn's disclosure, independently in each answer.
+  Code and quoted examples stay literal. Unanswered notes and older unmarked
+  replies remain available from the chip. No word matching or paragraph-end fallback
+  runs. History keeps the canonical user text. Only section lengths are
   used to fold the prompt. New sends also retain the source message ID,
   optional Parallel lane, offset and selection length for navigation. A source
   must still match the saved quote before its text is highlighted. Older notes
