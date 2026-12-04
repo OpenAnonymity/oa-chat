@@ -1,8 +1,6 @@
 import { createChartArtifactTranscript, normalizeChartArtifacts, getMessageCopyText } from './chartArtifacts.js';
 import { isPdfAttachment, needsOriginalPdf, pdfDocumentText } from './pdfContent.js';
 
-import { annotationPromptForModel } from './quickAsk.js';
-
 const DEFAULT_MAX_ATTACHED_IMAGES = 2;
 
 function decodeBase64(base64Data) {
@@ -102,10 +100,6 @@ export function processMessagesForApi(messages, currentModelId, options = {}) {
 
             if (isLastUserMessage && normalizedOverride) {
                 textContent = normalizedOverride;
-            }
-
-            if (i === filteredMessages.length - 1 && options.includeAnnotationInstructions !== false) {
-                textContent = annotationPromptForModel(msg, textContent);
             }
 
             if (isLastUserMessage && imagesToAttach.length > 0) {

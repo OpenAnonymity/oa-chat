@@ -1,4 +1,3 @@
-import { annotationPromptForModel } from '../domain/quickAsk.js';
 import { prepareLegacyPdfText } from '../services/pdfText.js';
 import { ticketTierPolicyEnabled, accessCoversModel, mergeTicketAccessHistory } from '../services/inference/ticketTierAccess.js';
 import { applyChartToolResult, getMessageChartArtifact, getMessageCopyText, normalizeChartArtifacts } from '../domain/chartArtifacts.js';
@@ -1156,7 +1155,7 @@ export default class CouncilController {
         streamTarget = null
     }) {
         const prompt = sanitizedMessages.findLast(message => message.role === 'user');
-        const userQuery = getMessageTextContent(annotationPromptForModel(prompt)).trim();
+        const userQuery = getMessageTextContent(prompt?.content).trim();
         const messages = buildCouncilSynthesisMessages({
             userQuery,
             conversationContext: this.buildSynthesisConversationContext(sanitizedMessages),

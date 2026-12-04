@@ -224,10 +224,9 @@ try {
         assert.equal((await details.locator('summary').innerText()).trim(), '1 annotation');
         assert.equal(await row.locator('.message-user').count(), typed ? 1 : 0);
         if (typed) assert.equal((await row.locator('.message-user').innerText()).trim(), typed);
-        await page.getByRole('link', { name: 'Annotation 1', exact: true }).last().press('Enter');
+        await details.locator('summary').press('Enter');
         assert.equal(await details.getAttribute('open'), '');
-        await page.waitForFunction(id => document.activeElement.id === id,
-            await details.locator('li').getAttribute('id'), { timeout: 3000 });
+        await details.locator('.sent-annotation-source').click();
         assert.equal((await details.locator('blockquote').innerText()).trim(), quote);
         assert.deepEqual(await highlightedQuote(), [quote]);
         return details;
@@ -277,30 +276,26 @@ try {
     await script([{kind: 'ok', text: '## Storage constraints [Annotation 2]\n\nYes, the contract pays for availability.[Annotation 2] The next sentence gives context.\n\n- The price goes up.[Annotation 1] It can later fall.\n\nA separate conclusion.[Annotation 1][Annotation 99] Example: `[Annotation 3]`.'}]);
     await page.locator('#send-btn').click();
     await settled(page);
-    const numbered = await sentPrompt;
-    assert.ok(numbered.includes('Annotation 2:\n> ' + secondQuote + '\n\nHow do capacity payments work?'));
+    const prompt = await sentPrompt;
+    assert.ok(prompt.includes('> ' + secondQuote + '\n\nHow do capacity payments work?'));
+    assert.ok(!prompt.includes('[Annotation'));
     for (const reload of [false, true]) {
         if (reload) await page.reload();
         const answer = page.locator('.message-assistant .message-content').last();
-        await answer.locator('li .sent-annotation-ref[aria-label="Annotation 1"]').waitFor();
-        const second = answer.getByRole('link', { name: 'Annotation 2' });
-        assert.deepEqual(await second.evaluate(a => [a.previousSibling.textContent, a.nextSibling.textContent]),
-            ['Yes, the contract pays for availability.', ' The next sentence gives context.']);
         assert.equal((await answer.locator('h2').innerText()).trim(), 'Storage constraints');
+        assert.equal(await answer.locator('p').first().innerText(), 'Yes, the contract pays for availability. The next sentence gives context.');
         assert.equal(await answer.locator('code').innerText(), '[Annotation 3]');
         assert.ok(!(await answer.innerText()).includes('[Annotation 99]'));
-        assert.equal(await answer.locator('.sent-annotation-ref').count(), 2);
-        assert.equal(await answer.locator('p:last-child .sent-annotation-ref').count(), 0);
+        assert.equal(await answer.getByRole('link').count(), 0);
     }
-    await script([{ kind: 'ok', text: 'A revised answer.[Annotation 3] More detail.' }]);
+    await script([{ kind: 'ok', text: 'A revised answer. More detail.' }]);
     const retryPrompt = nextPrompt();
     await page.locator('.regenerate-message-btn').last().click();
     await settled(page);
-    assert.equal(await retryPrompt, numbered);
+    assert.equal(await retryPrompt, prompt);
     const revised = page.locator('.message-assistant .message-content').last();
-    await revised.getByRole('link', { name: 'Annotation 3' }).waitFor();
-    assert.equal(await revised.locator('.sent-annotation-ref').count(), 1);
-    console.log('PASS persistent edit highlight, draft review, model-placed sentence links, omitted notes and reload');
+    assert.equal((await revised.innerText()).trim(), 'A revised answer. More detail.');
+    console.log('PASS annotations stay accessible in the chip, legacy marks hidden after reload, plain regenerated replies');
 } finally {
     await stack.stop();
 }

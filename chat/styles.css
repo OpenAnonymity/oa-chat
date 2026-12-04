@@ -1435,16 +1435,6 @@ html.switching-theme *::after {
 .sent-annotations li + li { margin-top: 0.5rem; }
 .sent-annotations blockquote, .sent-annotations p { white-space: pre-wrap; }
 .sent-annotations blockquote { color: hsl(var(--color-muted-foreground)); }
-.message-content .sent-annotation-ref { color: hsl(var(--blue-600)); }
-.dark .message-content .sent-annotation-ref { color: hsl(var(--blue-500)); }
-.message-content .sent-annotation-ref {
-    margin-inline-start: 0.3em;
-    font-weight: 400;
-    text-decoration: none;
-}
-.sent-annotation-ref::after { content: attr(aria-label); }
-.message-content .sent-annotation-ref:hover { text-decoration: underline; }
-
 /* Composer: "N annotations" chip above the text, with its list above it. */
 .composer-annotations {
     display: flex;

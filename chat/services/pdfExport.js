@@ -60,7 +60,6 @@ function styleUserBubbles(wrapper) {
         details.replaceChildren(details.querySelector('summary'), details.querySelector('ol'));
         details.open = true;
     });
-    wrapper.querySelectorAll('.sent-annotation-ref').forEach(link => link.remove());
     wrapper.querySelectorAll('.message-user').forEach(el => {
         el.style.setProperty('background', '#dbeafe', 'important');
         el.style.setProperty('border', '1px solid #93c5fd', 'important');

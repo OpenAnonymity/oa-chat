@@ -12,69 +12,18 @@ export function adjacentTurnRow(row, direction) {
     return next;
 }
 
-function annotationLink(item) {
-    const link = document.createElement('a');
-    const itemId = item.id;
-    link.className = 'sent-annotation-ref';
-    link.href = '#' + encodeURIComponent(itemId);
-    link.setAttribute('aria-label', 'Annotation ' + item.dataset.annotationNumber);
-    link.addEventListener('click', event => {
-        event.preventDefault();
-        // Editing or refreshing the prompt can replace the disclosure.
-        const target = document.getElementById(itemId);
-        const disclosure = target?.closest('details.sent-annotations');
-        if (!disclosure) return;
-        const reveal = () => {
-            const source = target.querySelector('.sent-annotation-source');
-            target.focus({ preventScroll: Boolean(source) });
-            source?.click();
-        };
-        if (disclosure.open) {
-            reveal();
-        } else {
-            // The shared disclosure controller clears inert on toggle.
-            disclosure.addEventListener('toggle', () => {
-                if (disclosure.open) reveal();
-            }, { once: true });
-            disclosure.open = true;
-        }
-    });
-    return link;
-}
-
-// Interpret the model's inline marks only in the answer to this annotated
-// prompt. Code samples, quoted passages and ordinary Markdown links are literal.
-export function linkReplyAnnotations(row) {
+// Older replies can contain model-written marks. Hide them in the rendered
+// answer to an annotated prompt while preserving literal code and quotations.
+export function hideLegacyAnnotationMarks(row) {
     const prompt = adjacentTurnRow(row, 'previousElementSibling');
-    const details = prompt?.querySelector(':scope > div > details.sent-annotations');
-    if (!details || row.hasAttribute('data-streaming-pending') || row.hasAttribute('data-auxiliary-reply')) return;
-    const items = new Map(Array.from(details.querySelectorAll('[data-annotation-number]'),
-        item => [item.dataset.annotationNumber, item]));
+    if (!prompt?.querySelector(':scope > div > details.sent-annotations') ||
+        row.hasAttribute('data-auxiliary-reply')) return;
     for (const answer of row.querySelectorAll('.message-assistant .message-content')) {
-        const used = new Set(Array.from(answer.querySelectorAll('.sent-annotation-ref'), link => link.getAttribute('href')));
         const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
-        const nodes = [];
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             if (node.data.includes('[Annotation ') &&
-                !node.parentElement.closest('pre, code, a, button, blockquote, .katex, [aria-hidden="true"]')) nodes.push(node);
-        }
-        for (const node of nodes) {
-            const heading = node.parentElement.closest('h1, h2, h3, h4, h5, h6');
-            const fragment = document.createDocumentFragment();
-            let end = 0;
-            for (const match of node.data.matchAll(/\[Annotation (\d+)\]/g)) {
-                fragment.append(node.data.slice(end, match.index));
-                const item = items.get(match[1]);
-                const href = item && '#' + encodeURIComponent(item.id);
-                if (item && !heading && !used.has(href)) {
-                    fragment.append(annotationLink(item));
-                    used.add(href);
-                }
-                end = match.index + match[0].length;
-            }
-            if (end) {
-                fragment.append(node.data.slice(end));
-                node.replaceWith(fragment);
+                !node.parentElement.closest('pre, code, a, button, blockquote, .katex, [aria-hidden="true"]')) {
+                node.data = node.data.replace(/\[Annotation \d+\]/g, '');
             }
         }
     }

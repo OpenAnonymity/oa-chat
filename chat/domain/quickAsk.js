@@ -108,24 +108,6 @@ export function readSentAnnotations(content, layout) {
     return { notes, text: content.slice(offset + 2) };
 }
 
-// Number only the active request. An edited Memory prompt is authoritative:
-// add labels only if it still contains the complete, sanitized user prompt.
-export function annotationPromptForModel(message, requestText = message?.content) {
-    const content = message?.content;
-    const annotation = readSentAnnotations(content, message?.annotationLayout);
-    if (!annotation || typeof requestText !== 'string') return requestText;
-    const start = requestText.indexOf(content);
-    if (start < 0 || start !== requestText.lastIndexOf(content)) return requestText;
-
-    const notes = annotation.notes.map(({ quote, comment }, index) => {
-        const quoted = quote.split('\n').map(line => '> ' + line).join('\n');
-        return `Annotation ${index + 1}:\n${quoted}${comment ? '\n\n' + comment : ''}`;
-    });
-    const instruction = 'For this reply, put [Annotation N] immediately after the punctuation of the sentence that directly answers annotation N. Use the number listed below, once per answered note. If one sentence answers two notes, put both marks there. Keep marks out of headings, code and end-of-reply lists. Omit the mark for any note you do not answer.';
-    const numbered = [instruction, ...notes, annotation.text].filter(Boolean).join('\n\n');
-    return requestText.slice(0, start) + numbered + requestText.slice(start + content.length);
-}
-
 // Finds `needle` in text split across nodes (the text nodes of a rendered
 // message) and returns node indexes and offsets for a DOM Range, choosing the
 // occurrence nearest `hintOffset` (where the annotation started before the

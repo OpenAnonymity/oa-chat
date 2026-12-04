@@ -7395,7 +7395,6 @@ class ChatApp {
         const model = (this.getModelsForSession(session) || []).find(entry => entry.id === currentModelId);
         return processMessagesForApi(messages, currentModelId, {
             apiOverrideContent,
-            includeAnnotationInstructions: !pdfQuestion, // Quick Ask supplies its own new question.
             pdfQuestion,
             supportsClientTools: modelSupportsClientTools(model),
             onTextFileDecodeError: (error, file) => {

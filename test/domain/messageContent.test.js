@@ -143,7 +143,7 @@ test('PDF projection follows the current question, including inline questions, i
     assert.equal(processMessagesForApi(history, 'model')[0].content[1].file.file_data, pdf.dataUrl);
 });
 
-test('only the active annotated request numbers its notes, including in multimodal turns', () => {
+test('annotated requests send the canonical prompt and attachments without inline mark instructions', () => {
     const { content, layout } = buildAnnotatedMessage([
         { quote: 'Subsistence', comment: 'Does income include it?' },
         { quote: 'Surplus', comment: 'Is the share constant?' }
@@ -153,16 +153,12 @@ test('only the active annotated request numbers its notes, including in multimod
         files: [{ type: 'image/png', dataUrl: 'data:image/png;base64,AA==' }] };
     const request = (messages, options) => processMessagesForApi(messages, 'model', options);
     const [text, image] = request([user])[0].content;
-    assert.match(text.text, /immediately after the punctuation of the sentence/);
-    assert.match(text.text, /Annotation 1:\n> Subsistence\n\nDoes income include it\?/);
-    assert.match(text.text, /Annotation 2:\n> Surplus\n\nIs the share constant\?\n\nExplain both\.$/);
-    assert.equal(text.text.includes('private-local-source'), false);
+    assert.equal(text.text, content);
     assert.equal(image.type, 'image_url');
     assert.equal(user.content, content);
     const history = request([user, { role: 'assistant', content: 'Answer.' }, { role: 'user', content: 'Next' }]);
     assert.equal(history[0].content[0].text, content);
     assert.equal(history.at(-1).content, 'Next');
-    assert.equal(request([user], { includeAnnotationInstructions: false })[0].content[0].text, content);
     assert.equal(request([user], { apiOverrideContent: 'Edited and redacted' })[0].content[0].text, 'Edited and redacted');
     assert.equal(request([user], { apiOverrideContent: 'Memory\n' + content })[0].content[0].text, 'Memory\n' + text.text);
     assert.equal(request([{ ...user, annotationLayout: [[9999, 0]] }])[0].content[0].text, content);
