@@ -1142,38 +1142,24 @@ export class TicketStore {
                         ? selected.filter(ticket => usedTokenSet.has(ticket.finalized_ticket))
                         : [];
 
-                    if (usedSelected.length > 0) {
-                        const updatedArchive = this.mergeTickets(archived, usedSelected.map(ticket => ({
-                            ...ticket,
-                            consumed_at: ticket.consumed_at || new Date().toISOString()
-                        })));
-                        const updatedActive = active.filter(ticket => !usedTokenSet.has(ticket.finalized_ticket));
-                        const usageLog = await this.prepareUsage(usedSelected.length, archived, options);
-                        await this.persistTickets(
-                            updatedActive,
-                            updatedArchive,
-                            {
-                                usageLog,
-                                skipSync:
-                                    syncService.shouldDeferRedemptionSync()
-                            }
-                        );
-                    } else {
-                        const updatedArchive = this.mergeTickets(archived, selected.map(ticket => ({
-                            ...ticket,
-                            consumed_at: ticket.consumed_at || new Date().toISOString()
-                        })));
-                        const usageLog = await this.prepareUsage(selected.length, archived, options);
-                        await this.persistTickets(remaining, updatedArchive, {
-                            usageLog,
-                            skipSync:
-                                syncService.shouldDeferRedemptionSync()
-                        });
-                    }
+                    const spent = usedSelected.length ? usedSelected : selected;
+                    const updatedActive = usedSelected.length
+                        ? active.filter(ticket => !usedTokenSet.has(ticket.finalized_ticket))
+                        : remaining;
+                    const updatedArchive = this.mergeTickets(archived, spent.map(ticket => ({
+                        ...ticket,
+                        consumed_at: ticket.consumed_at || new Date().toISOString()
+                    })));
+                    const usageLog = await this.prepareUsage(spent.length, archived, options);
+                    error.spentTicketsArchived = await this.persistTickets(updatedActive, updatedArchive, {
+                        usageLog,
+                        skipSync: syncService.shouldDeferRedemptionSync()
+                    });
                 }
                 throw error;
             }
-        });
+        }, Object.hasOwn(options, 'expectedAccountId')
+            ? { expectedAccountId: options.expectedAccountId } : undefined);
     }
 
     async readUsageLog() {

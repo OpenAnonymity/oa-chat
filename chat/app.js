@@ -13024,14 +13024,16 @@ Your API key has been cleared. A new key from a different station will be obtain
                     originalContext: original,
                     redactedContext: redacted,
                     responseText,
-                    session
+                    session,
+                    signal: featureOperation.signal
                 });
             } else {
                 restoreResult = await this.scrubberService.restoreResponse({
                     originalPrompt: message.scrubber.originalPrompt || '',
                     redactedPrompt: message.scrubber.redactedPrompt || '',
                     responseText,
-                    session
+                    session,
+                    signal: featureOperation.signal
                 });
             }
             if (restoreResult?.success && restoreResult.text) {
@@ -13094,7 +13096,8 @@ Your API key has been cleared. A new key from a different station will be obtain
                     originalContext: original,
                     redactedContext: redacted,
                     responseText,
-                    session
+                    session,
+                    signal: featureOperation.signal
                 });
             } else {
                 if (!message.scrubber.originalPrompt || !message.scrubber.redactedPrompt) return;
@@ -13102,7 +13105,8 @@ Your API key has been cleared. A new key from a different station will be obtain
                     originalPrompt: message.scrubber.originalPrompt,
                     redactedPrompt: message.scrubber.redactedPrompt,
                     responseText,
-                    session
+                    session,
+                    signal: featureOperation.signal
                 });
             }
 

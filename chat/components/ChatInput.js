@@ -1030,6 +1030,7 @@ export default class ChatInput {
             // charge is reported with the result instead.
             let ticketNote = '';
             const result = await scrubberService.redactPrompt(text, session, {
+                signal: operation.signal,
                 onTicketSpent: count => { ticketNote = `${count} ticket${count === 1 ? '' : 's'} used`; }
             });
             if (!ownsDraft() || operation.signal.aborted || !this.supportsFeature('scrubber', session)) return;

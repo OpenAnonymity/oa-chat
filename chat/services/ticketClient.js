@@ -160,11 +160,8 @@ class TicketClient {
         }
 
         if (parsed.code === 'TICKET_ALREADY_SPENT' ||
-            (!parsed.code && status === 401 && (
-                messageLower.includes('double') ||
-                messageLower.includes('spent') ||
-                messageLower.includes('used')
-            ))) {
+            (!parsed.code && status === 401 &&
+                /\balready (?:been )?(?:spent|used)\b|\bdouble[- ]spending detected\b/.test(messageLower))) {
             const error = new Error('One or more tickets were already used. Please try again.');
             error.code = 'TICKET_USED';
             error.status = status;
@@ -1291,12 +1288,14 @@ class TicketClient {
      * @param {number} ticketCount - Number of tickets to use (default: 1)
      * @param {Object} options - Optional request controls
      * @param {AbortSignal} options.signal - Cancels the confidential key request before completion
+     * @param {AbortSignal} options.beforeRequestSignal - Stops a queued redemption while allowing a dispatched request to settle
+     * @param {string|null} options.expectedAccountId - Wallet that owns the redemption
      * @returns {Promise<Object>} API key data
      */
     async requestConfidentialApiKey(ticketCount = 1, options = {}) {
         try {
-            const { signal = null } = options;
-            if (signal?.aborted) {
+            const { signal = null, beforeRequestSignal = signal, expectedAccountId = syncService.getLocalAccountScope() } = options;
+            if (beforeRequestSignal?.aborted) {
                 const error = new Error('Request aborted');
                 error.name = 'AbortError';
                 error.isCancelled = true;
@@ -1306,7 +1305,7 @@ class TicketClient {
             const { tickets, result } = await this.ticketStore.consumeTickets(
                 ticketCount,
                 async ({ tickets, totalCount, remainingCount }) => {
-                    if (signal?.aborted) {
+                    if (beforeRequestSignal?.aborted) {
                         const error = new Error('Request aborted');
                         error.name = 'AbortError';
                         error.isCancelled = true;
@@ -1395,7 +1394,8 @@ class TicketClient {
                     }
 
                     return data;
-                }
+                },
+                { expectedAccountId }
             );
 
             if (!result) {
