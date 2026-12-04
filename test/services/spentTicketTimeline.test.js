@@ -82,3 +82,32 @@ test('long sweeps keep one expanded summary as the 200-entry log rolls over', ()
     const unrelated = [refusal(200), select(200), {id:'success',type:'api-key',status:200}, ...raw];
     assert.notEqual(groupActivityTimeline(unrelated, rows)[0].id, id, 'success ends the previous run');
 });
+
+test('scrubber recovery shows five spent checks, the final selection and the grant', () => {
+    const url = 'https://org.example/api/request_confidential_key';
+    const response = { detail: { error_code: 'TICKET_ALREADY_SPENT', message: 'Ticket validation failed' } };
+    const attempts = Array.from({ length: 5 }, (_, i) => [select(i), refusal(i, { url, response })]).flat();
+    const lastSelection = select(5);
+    const granted = refusal(5, { url, status: 200, response: {} });
+    const rows = groupActivityTimeline([...attempts, lastSelection, granted].reverse()).reverse();
+    assert.deepEqual(rows.map(row => getActivityDescription(row)), [
+        'Used tickets · 5 checks', 'Redeeming unblinded ticket', 'Confidential access key granted'
+    ]);
+    assert.deepEqual(rows.slice(1), [lastSelection, granted]);
+
+    const [regular, confidential] = groupActivityTimeline([...pair(0), ...attempts].reverse()).reverse();
+    assert.equal(regular.spentTicketChecks, 1);
+    assert.equal(confidential.spentTicketChecks, 5);
+});
+
+test('a confidential key validation error stays visible even when its explanation mentions spent tickets', () => {
+    const url = 'https://org.example/api/request_confidential_key';
+    for (const detail of [
+        { error_code: 'INVALID_SIGNATURE', message: 'Check whether the ticket was already used.' },
+        { message: 'Ticket validation failed', failed_ticket: { reason: 'Ticket already spent' } }
+    ]) {
+        const failed = refusal(1, { url, response: { detail } });
+        assert.deepEqual(groupActivityTimeline([failed, select(1)]), [failed, select(1)]);
+        assert.equal(getActivityDescription(failed), 'Confidential key request failed');
+    }
+});

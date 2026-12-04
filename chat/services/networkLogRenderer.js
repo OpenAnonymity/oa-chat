@@ -3,6 +3,8 @@
  * Shared rendering logic for network logs
  */
 
+import { getStructuredTicketError } from '../domain/ticketKeys.js';
+
 export function formatTimestamp(timestamp) {
     const date = new Date(timestamp);
     return date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -95,14 +97,9 @@ function escapeHtmlAttribute(text) {
 // and tries the next, so the row says what happened rather than "requesting".
 export function isSpentTicketRefusal(status, response) {
     if (status !== 401) return false;
-    const detail = response && typeof response.detail === 'object' && response.detail !== null
-        ? response.detail : response;
-    if (detail?.error_code === 'TICKET_ALREADY_SPENT') return true;
-    const words = String(
-        (typeof response?.detail === 'string' ? response.detail : '') ||
-        detail?.failed_ticket?.reason || detail?.message || detail?.error || ''
-    ).toLowerCase();
-    return words.includes('already spent') || words.includes('double-spend') || words.includes('already used');
+    const { code, classificationMessage } = getStructuredTicketError(response, '');
+    if (code) return code === 'TICKET_ALREADY_SPENT';
+    return /\balready (?:been )?(?:spent|used)\b|\bdouble[- ]spending detected\b/i.test(classificationMessage);
 }
 
 /**
@@ -246,6 +243,16 @@ export function getActivityDescription(log, detailed = false) {
 
         // Confidential API key request
         if (type === 'api-key' && path.includes('request_confidential_key')) {
+            if (isSpentTicketRefusal(status, response)) {
+                return detailed
+                    ? 'The ticket submitted for confidential access had already been used.'
+                    : 'Ticket already used';
+            }
+            if (status >= 400) {
+                return detailed
+                    ? `The confidential key request failed (HTTP ${status}).`
+                    : 'Confidential key request failed';
+            }
             if (!detailed) {
                 if (status >= 200 && status < 300) {
                     return 'Confidential access key granted';

@@ -5,7 +5,10 @@ import { isSpentTicketRefusal } from './networkLogRenderer.js';
 function isSpentKeyCheck(log) {
     if (log?.type !== 'api-key' || log.method !== 'POST' || log.isAborted || log.error
         || !isSpentTicketRefusal(log.status, log.response)) return false;
-    try { return new URL(log.url).pathname === '/api/request_key'; } catch { return false; }
+    try {
+        const path = new URL(log.url).pathname;
+        return path === '/api/request_key' || path === '/api/request_confidential_key';
+    } catch { return false; }
 }
 
 export function groupSpentTicketChecks(logs, previousRows = []) {

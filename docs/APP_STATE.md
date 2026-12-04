@@ -1024,6 +1024,11 @@ selection's row ID/time stay stable while a group grows. Success, other failures
 intervening activity, chat/origin changes and pending selections stay separate.
 Counts cover the retained memory-log window, not a lifetime wallet total.
 
+The same grouping covers confidential key requests during scrubbing. Five
+consecutive spent-ticket checks appear as one expandable row, followed by the
+final ticket selection and the confidential key grant. An unrelated HTTP error
+gets its own failed-request row.
+
 The proxy toggle already retained its DOM nodes, but `data-busy` dimmed it to
 55% on every request and then restored it, creating a flash during a sweep.
 Only that toggle now stays opaque during ordinary request activity. Its busy
