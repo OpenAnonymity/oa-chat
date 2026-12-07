@@ -8911,6 +8911,7 @@ Keep entries concise and factual. Prefer short bullets over long narratives.
   - The welcome dialog is scaled down on narrow/mobile viewports with `transform: scale(...)`.
   - Measuring the active button with `getBoundingClientRect()` inside that transformed dialog returned already-scaled pixels, which made the indicator too narrow and horizontally offset only on mobile.
   - `WelcomePanel` now resyncs that indicator via `ResizeObserver` so late font/layout settling does not leave the selected pill misaligned.
+- Inline source badges wrap together with immediately following punctuation. The preceding space permits a line break, and the punctuation sits outside the link's click target.
 - 2026-03-12: Inline citation styling must not run as a global regex over rendered HTML.
   - Replacing `[\d+]` across the full HTML string corrupted code blocks when code contained array indexing like `choices?.[0]`.
   - The breakage was especially severe because the same pattern appeared inside the code block copy button's `data-code` attribute, which malformed the header DOM and produced bogus code-block titles.

@@ -1255,7 +1255,7 @@ function enhanceInlineLinks(content, messageId) {
         const enhancedLink = doc.createElement('span');
         enhancedLink.className = 'inline-link-citation';
 
-        enhancedLink.innerHTML = ` <a href="${escapeHtmlAttribute(safeUrl)}"
+        enhancedLink.innerHTML = `<a href="${escapeHtmlAttribute(safeUrl)}"
             target="_blank"
             rel="noopener noreferrer"
             class="inline-link-button"
@@ -1269,8 +1269,15 @@ function enhanceInlineLinks(content, messageId) {
             <span class="inline-link-domain">${escapeHtml(domain)}</span>
         </a>`;
 
-        // Replace the original link
-        link.parentNode.replaceChild(enhancedLink, link);
+        // Keep trailing punctuation on the badge's line, outside the clickable link.
+        if (nextSibling?.nodeType === Node.TEXT_NODE) {
+            const punctuation = nextSibling.data.match(/^[.,!?;:…”)’\]]+/u);
+            if (punctuation) {
+                enhancedLink.append(punctuation[0]);
+                nextSibling.deleteData(0, punctuation[0].length);
+            }
+        }
+        link.replaceWith(' ', enhancedLink);
     });
 
     return doc.body.innerHTML;
