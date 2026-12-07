@@ -47,6 +47,10 @@ chat is being viewed. Stop clears streaming state without manufacturing an error
   attempt. Permanent HTTP failures and started-stream failures do not auto-retry.
   Explicit Retry response uses the existing regeneration flow and may consume
   inference credit like any user-requested generation.
+- Single-model edits, resends and regenerations use the same spent-key
+  classifier and replacement flow as a new send. A qualifying pre-stream
+  rejection can trigger one replacement and one retry of the prepared request.
+  A replacement failure or second rejection ends that attempt.
 - One exception sits at the OpenRouter `/chat/completions` HTTP boundary
   (`fetchWithOpenRouterCreditRecovery`). Besides its existing 402 budget
   resends, an HTTP 401 resends the identical request (same credential, body

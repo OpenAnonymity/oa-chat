@@ -7849,7 +7849,7 @@ class ChatApp {
                 stillWorking = this.createStillWorkingSignal(streamingMessage, session.id, turnStopped);
 
                 // Stream the response with token tracking
-                const tokenData = await this.streamCompletionWithRuntime(
+                const streamResponse = () => this.streamCompletionWithRuntime(
                     processedMessages,
                     modelIdForRequest,
                     session,
@@ -8025,6 +8025,24 @@ class ChatApp {
                     this.getClientToolOptions(selectedModelEntry)
                 );
 
+                let tokenData;
+                try {
+                    tokenData = await streamResponse();
+                } catch (error) {
+                    if (streamOpenedAt !== null || firstChunkReceived || this.pageUnloading
+                        || this.isCancelledError(error, abortController.signal) || !this.isAccessCreditExhaustedError(error)) {
+                        throw error;
+                    }
+                    await this.refreshAccessAfterCreditExhaustion(session, {
+                        typingId, signal: abortController.signal,
+                        modelNameOverride: modelNameToUse, reasoningEnabled: retryReasoningEnabled
+                    });
+                    this.throwIfAborted(abortController.signal);
+                    if (this.pageUnloading) return;
+                    streamingMessage.accessTrace = this.takeAccessTrace(session.id);
+                    tokenData = await streamResponse();
+                }
+
                 // Save the final message content with token data, reasoning, and citations
                 stillWorking.dispose();
                 this.markPendingTurnStarted(streamingMessage);
@@ -8098,7 +8116,7 @@ class ChatApp {
                 stillWorking.dispose();
                 if (typingId) this.removeTypingIndicator(typingId);
 
-                if (error?.isCancelled) {
+                if (this.isCancelledError(error, abortController.signal)) {
                     // If cancelled before first chunk, delete the placeholder message
                     if (streamingMessage && !firstChunkReceived) {
                         await chatDB.deleteMessage(streamingMessage.id);

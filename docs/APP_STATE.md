@@ -1,3 +1,10 @@
+## 2026-12-07 — Key renewal when resubmitting an edited prompt
+
+Saving a prompt edit uses single-model regeneration. If OpenRouter rejects the
+chat’s spent key before opening the stream, regeneration now renews it once and
+retries the edited prompt with the selected model and original turn settings.
+The retry uses the same pending assistant message and Stop controller.
+
 ## 2026-12-02 — GPT-6 Luna for ZDR chat titles (staging candidate)
 
 Ticket and zkAPI chats select the default title model after the ZDR preference
