@@ -2540,11 +2540,12 @@ describe('production ChatApp runtime ownership', () => {
             ['Auto Router', 'Auto Router']);
     });
 
-    test('an edited prompt is resubmitted to the model on the edit card, not the one it was first sent to', async () => {
-        let requestedModelId;
-        const { app, records } = streamHarness(async (...args) => {
-            requestedModelId = args[1];
-            await args[3]('An answer from the newly selected model');
+    test('an edited prompt renews a spent key once and answers with the model on the edit card', async () => {
+        const attempts = [];
+        const { app, records } = streamHarness(async (messages, model, session, onChunk) => {
+            attempts.push({ content: messages.at(-1).content, model, key: session.apiKey });
+            if (attempts.length === 1) throw Object.assign(new Error('Key limit exceeded (total limit).'), { status: 403 });
+            await onChunk('An answer from the newly selected model');
             return { completionTokens: 3 };
         });
         app.state.models = [
@@ -2555,11 +2556,22 @@ describe('production ChatApp runtime ownership', () => {
         app.chatArea = { appendMessage() {}, updateStreamingMessage() {}, finalizeStreamingMessage() {},
             updateMessage() {}, removeMessagesAfter() {}, updateMessageModel() {} };
         records.set('prompt', { id: 'prompt', sessionId: 'one', role: 'user', content: 'Earlier prompt',
-            model: 'First model', memoryMode: false, timestamp: 1 });
+            model: 'First model', memoryMode: false, reasoningEnabled: false, timestamp: 1 });
         records.set('answer', { id: 'answer', sessionId: 'one', role: 'assistant', content: 'From the first model',
             model: 'First model', timestamp: 2 });
         // The model picker was switched while the edit card was open; its chip mirrors the session model.
         app.state.sessionsById.get('one').model = 'Second model';
+        const session = app.getCurrentSession();
+        session.apiKey = 'spent';
+        app.inferenceService.clearAccessInfo = owner => { owner.apiKey = null; };
+        app.acquireAndSetAccess = async (owner, options) => {
+            assert.equal(owner, session);
+            assert.equal(owner.apiKey, null);
+            assert.equal(options.modelNameOverride, 'Second model');
+            assert.equal(options.reasoningEnabled, false);
+            owner.apiKey = 'replacement';
+            options.onGranted();
+        };
         app.editDrafts = new Map([['prompt', { content: 'Edited prompt', files: [] }]]);
         app.editingMessageId = 'prompt';
         app.stopSessionStreamingAndWait = async () => true;
@@ -2576,7 +2588,12 @@ describe('production ChatApp runtime ownership', () => {
         assert.equal(prompt.content, 'Edited prompt');
         assert.equal(prompt.model, 'Second model', 'the stored prompt records the model it was resubmitted to');
         assert.equal(records.has('answer'), false, 'the earlier reply is truncated');
-        assert.equal(requestedModelId, 'vendor/second-model');
+        assert.deepEqual(attempts, ['spent', 'replacement'].map(key => ({
+            content: 'Edited prompt', model: 'vendor/second-model', key
+        })));
+        assert.equal(records.size, 2);
+        assert.equal([...records.values()].find(message => message.role === 'assistant')?.content,
+            'An answer from the newly selected model');
         const assistant = [...records.values()].find(message => message.role === 'assistant');
         assert.equal(assistant?.model, 'Second model');
         assert.equal(app.editingMessageId, null);
@@ -2705,6 +2722,39 @@ describe('production ChatApp runtime ownership', () => {
                 assert.equal(app.sendSubmissionsInFlight.size, 0);
             });
         }
+    }
+
+    for (const { scenario, attempts, renewals } of [
+        { scenario: 'replacement key also spent', attempts: 2, renewals: 1 },
+        { scenario: 'permission denied', attempts: 1, renewals: 0 },
+        { scenario: 'partial reply', attempts: 1, renewals: 0 },
+        { scenario: 'Stop during renewal', attempts: 1, renewals: 1 }
+    ]) {
+        test(`regeneration bounds key renewal for ${scenario}`, async () => {
+            let streamCalls = 0;
+            let refreshCalls = 0;
+            const { app, records } = streamHarness(async (...args) => {
+                streamCalls++;
+                if (scenario === 'partial reply') await args[3]('Partial answer');
+                const detail = scenario === 'permission denied' ? 'Permission denied' : 'Key limit exceeded (total limit).';
+                throw Object.assign(new Error(detail), { status: 403 });
+            });
+            records.set('prompt', { id: 'prompt', role: 'user', content: 'Edited prompt', model: 'Accepted model' });
+            app.refreshAccessAfterCreditExhaustion = async session => {
+                refreshCalls++;
+                if (scenario === 'Stop during renewal') app.regenerationJobs.get(session.id).controller.abort();
+            };
+            await app.regenerateResponse({ userMessageId: 'prompt' });
+            assert.equal(streamCalls, attempts);
+            assert.equal(refreshCalls, renewals);
+            const replies = [...records.values()].filter(message => message.role === 'assistant');
+            if (scenario === 'Stop during renewal') assert.deepEqual(replies, []);
+            else {
+                assert.equal(replies.length, 1);
+                if (scenario === 'partial reply') assert.equal(replies[0].content, 'Partial answer');
+                else assert.match(replies[0].content, scenario === 'permission denied' ? /Permission denied/ : /Key limit exceeded/);
+            }
+        });
     }
 
     test('explicit retry with unavailable selected pricing never streams or falls back', async () => {

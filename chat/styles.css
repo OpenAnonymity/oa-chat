@@ -3357,7 +3357,8 @@ html.flat-mode .message-still-working {
 
 /* Inline Link Citations (Button Style) */
 .inline-link-citation {
-    display: inline;
+    display: inline-block;
+    white-space: nowrap;
     vertical-align: baseline;
 }
 
