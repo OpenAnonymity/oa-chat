@@ -1,4 +1,5 @@
 import { appleWebSignInAvailable } from '../domain/appleWebSignIn.js';
+import { normalizeUsername } from '../domain/username.js';
 
 const GOOGLE_AUTH_INTENT = 'google';
 const USERNAME_AUTH_INTENT = 'username';
@@ -13,10 +14,6 @@ const AUTHENTICATION_INTENTS = new Set([
 
 function isOAuthIntent(intent) {
     return intent === GOOGLE_AUTH_INTENT || intent === 'apple';
-}
-
-function normalizeUsername(value) {
-    return String(value || '').normalize('NFKC').trim().toLowerCase();
 }
 
 export function getAuthenticationIntent(locationImpl = globalThis.location) {

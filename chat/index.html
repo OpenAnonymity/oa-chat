@@ -246,7 +246,7 @@
                 if (signIn) {
                     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
                     const username = intent === 'username'
-                        ? String(fragment.get('username') || '').normalize('NFKC').trim().toLowerCase()
+                        ? String(fragment.get('username') || '').normalize('NFKC').trim()
                         : '';
                     // The layer itself is at the end of <body>; the script right
                     // after it fills in the line from this attribute.

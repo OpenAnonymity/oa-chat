@@ -105,7 +105,7 @@ test('username authentication intent normalizes its value and removes it from th
     };
 
     assert.equal(getAuthenticationIntent(locationImpl), 'username');
-    assert.equal(getUsernameAuthenticationValue(locationImpl), 'winter-owl');
+    assert.equal(getUsernameAuthenticationValue(locationImpl), 'Winter-OWL');
     assert.equal(clearAuthenticationIntent(locationImpl, historyImpl), true);
     assert.deepEqual(calls, [[{ route: 'chat' }, '', '/chat/?billingDemo=1#section=latest']]);
     assert.equal(getUsernameAuthenticationValue({ search: '?auth=google', hash: '#username=keep' }), null);
@@ -119,7 +119,7 @@ test('authentication intents match only the requested identity partition', () =>
     assert.equal(accountMatchesAuthenticationIntent({
         accountId: 'username-account',
         username: 'Winter-OWL'
-    }, 'username', ' winter-owl '), true);
+    }, 'username', ' winter-owl '), false);
     assert.equal(accountMatchesAuthenticationIntent({
         accountId: 'username-account',
         username: 'winter-owl'
@@ -197,7 +197,7 @@ test('signed-out username intent starts the passkey handoff without blocking Cha
 
     assert.deepEqual(await routing, { handled: true, action: 'sign-in' });
     assert.equal(harness.opens, 0);
-    assert.deepEqual(harness.usernameOpens, ['winter-owl']);
+    assert.deepEqual(harness.usernameOpens, ['Winter-OWL']);
     assert.equal(harness.usernameOptions[0].autoContinue, true);
     assert.equal(typeof harness.usernameOptions[0].onBlocked, 'function');
     assert.equal(harness.clears, 0);
@@ -228,7 +228,7 @@ test('remembered unlocked username account consumes the handoff without opening 
 test('username intent preserves a different remembered username until authentication', async () => {
     const harness = createHarness({
         accountId: 'summer-fox-account',
-        username: 'summer-fox',
+        username: 'winter-owl',
         sessionVerified: true,
         status: 'unlocked'
     }, '?auth=username', '#username=Winter-OWL');
@@ -238,7 +238,7 @@ test('username intent preserves a different remembered username until authentica
     assert.deepEqual(await routing, { handled: true, action: 'sign-in' });
     assert.equal(harness.clears, 0);
     assert.equal(harness.opens, 0);
-    assert.deepEqual(harness.usernameOpens, ['winter-owl']);
+    assert.deepEqual(harness.usernameOpens, ['Winter-OWL']);
 });
 
 test('username intent preserves a remembered Google account until authentication', async () => {

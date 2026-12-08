@@ -76,7 +76,8 @@ and non-extractable key bundle for that OA account. If every synced copy of the
 passkey is lost, the encrypted account cannot be recovered; the public username
 alone is not proof of ownership.
 
-Usernames are normalized with NFKC, trimmed, lowercased, and limited to 3–32
+Usernames are case-sensitive. For example, `tom12` and `Tom12` can each own a separate account. Existing accounts keep their stored lowercase username.
+Usernames are normalized with NFKC, trimmed, and limited to 3–32
 ASCII letters, numbers, hyphens, or underscores. They must begin and end with a
 letter or number. The org stores and can see the username; avoiding a real
 name or a handle reused elsewhere remains advisable even though the compact

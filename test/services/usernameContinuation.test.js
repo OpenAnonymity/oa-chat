@@ -24,19 +24,19 @@ test('username continuation reserves new names and selects login only on a typed
         const challenge = { accountId: '1234567890123456', challengeId: 'challenge-123' };
         challengeResponse = jsonResponse(200, challenge);
         assert.deepEqual(await accountService.prepareUsernameContinuation(' Winter-Owl '), {
-            kind: 'login', challenge: { username: 'winter-owl', data: challenge }
+            kind: 'login', challenge: { username: 'Winter-Owl', data: challenge }
         });
         assert.equal(requests.length, 1);
         assert.ok(requests[0].url.endsWith('/auth/challenge'));
         requests = [];
         // Reusable lightweight response shim for repeated unknown-name lookups.
         challengeResponse = { ok: false, status: 401, json: async () => ({ code: 'AUTHENTICATION_FAILED' }) };
-        response = jsonResponse(200, { accountId: '1234567890123456', username: 'winter-owl' });
+        response = jsonResponse(200, { accountId: '1234567890123456', username: 'Winter-Owl' });
         assert.deepEqual(await accountService.prepareUsernameContinuation(' Winter-Owl '), { kind: 'register' });
-        assert.equal(accountService.getPendingUsername(), 'winter-owl');
+        assert.equal(accountService.getPendingUsername(), 'Winter-Owl');
         assert.equal(requests.length, 2);
         assert.ok(requests[1].url.endsWith('/auth/init'));
-        assert.deepEqual(requests[1].body, { username: 'winter-owl' });
+        assert.deepEqual(requests[1].body, { username: 'Winter-Owl' });
 
         for (const body of [
             { error: 'Username is unavailable', code: 'USERNAME_UNAVAILABLE' },
@@ -76,7 +76,7 @@ test('username continuation reserves new names and selects login only on a typed
         // no request at all.
         accountService.state.accountId = '1234567890123456';
         accountService.state.username = 'saved-owl';
-        assert.deepEqual(await accountService.prepareUsernameContinuation('Saved-Owl'), { kind: 'login' });
+        assert.deepEqual(await accountService.prepareUsernameContinuation('saved-owl'), { kind: 'login' });
         assert.deepEqual(requests, []);
 
         // Another existing name is still a login (switching accounts)...
@@ -86,25 +86,21 @@ test('username continuation reserves new names and selects login only on a typed
             return url.endsWith('/auth/challenge') ? challengeResponse : response;
         };
         challengeResponse = jsonResponse(200, other);
-        assert.deepEqual(await accountService.prepareUsernameContinuation('another-name'), {
-            kind: 'login', challenge: { username: 'another-name', data: other }
+        assert.deepEqual(await accountService.prepareUsernameContinuation('Saved-Owl'), {
+            kind: 'login', challenge: { username: 'Saved-Owl', data: other }
         });
 
-        // ...but a new name is not sent to a login that can only fail: it says
-        // which account this browser remembers, and never reserves the name.
+        // An available spelling can be created while the original stays bound.
         requests = [];
         challengeResponse = { ok: false, status: 401, json: async () => ({ code: 'AUTHENTICATION_FAILED' }) };
-        await assert.rejects(accountService.prepareUsernameContinuation('another-name'), error => {
-            assert.equal(error.code, 'SAVED_ACCOUNT_MISMATCH');
-            assert.match(error.message, /This browser remembers \u201csaved-owl\u201d\. Forget it to create a new account\./);
-            return true;
-        });
+        assert.deepEqual(await accountService.prepareUsernameContinuation('Saved-Owl', { lookupOnly: true }), { kind: 'register' });
+        assert.equal(accountService.state.username, 'saved-owl');
         assert.equal(requests.length, 1);
         assert.ok(requests[0].url.endsWith('/auth/challenge'));
         accountService.state.accountId = null;
         accountService.state.username = null;
         accountService.localAccountContinuity = true;
-        await assert.rejects(accountService.prepareUsernameContinuation('another-name'), /This browser remembers another account/);
+        await assert.rejects(accountService.prepareUsernameContinuation('Saved-Owl'), /This browser remembers another account/);
         assert.equal(accountService.getPendingAccountId(), null);
     } finally {
         accountService.cancelPendingAccount();
@@ -154,6 +150,11 @@ test('continuation reuses one account-bound challenge and cancellation never ini
         }), false);
         assert.equal(requests.length, 1);
         assert.equal(prompts, 1);
+        for (const echoed of [undefined, 'tom12']) {
+            const challenge = { username: 'Tom12', data: { ...next.challenge.data, username: echoed } };
+            assert.equal(await accountService.unlockWithUsername('Tom12', { preparedChallenge: challenge }), false);
+            assert.equal(prompts, 1, 'a server that folds or omits mixed case cannot open the passkey sheet');
+        }
         assert.equal(accountService.getPendingAccountId(), null);
     } finally {
         sessionService.fetch = originalFetch;

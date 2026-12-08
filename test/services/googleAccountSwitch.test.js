@@ -236,8 +236,9 @@ test('a previous build’s unfinished first-passkey record allows registration, 
     saved.set('account-settings', identity);
     mock(sessionService, 'signOut', async () => {});
     mock(sessionService, 'fetch', async () => Response.json({code:'AUTHENTICATION_FAILED'}, {status:401}));
-    await assert.rejects(service.prepareUsernameContinuation('tom12', {lookupOnly:true}),
-        {code:'SAVED_ACCOUNT_MISMATCH'});
+    assert.deepEqual(await service.prepareUsernameContinuation('tom12', {lookupOnly:true}), {kind:'register'});
+    assert.equal(saved.get('account-settings').accountId, A);
+    assert.ok(saved.get('account-key-bundle-v1'));
     saved.delete('account-key-bundle-v1');
     assert.deepEqual(await service.prepareUsernameContinuation('tom12', {lookupOnly:true}), {kind:'register'});
     assert.equal(saved.has('account-settings'), false);

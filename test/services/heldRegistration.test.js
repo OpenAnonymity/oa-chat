@@ -77,7 +77,8 @@ test('a reservation survives a reload for the same name, and only for that name'
     // The page reloads: memory is gone, the tab's storage is not.
     accountService.cancelPendingAccount();
     assert.equal(accountService.resumeHeldRegistration('another-owl'), null);
-    const resumed = accountService.resumeHeldRegistration(' Winter-Owl ');
+    assert.equal(accountService.resumeHeldRegistration('Winter-Owl'), null);
+    const resumed = accountService.resumeHeldRegistration(' winter-owl ');
     assert.deepEqual(resumed, { username: 'winter-owl', accountId: '1234567890123456', at: reservedAt });
     assert.equal(accountService.getPendingAccountId(), '1234567890123456');
     assert.equal(accountService.getPendingUsername(), 'winter-owl');

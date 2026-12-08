@@ -3064,13 +3064,10 @@ Found with oa-commercial `test-robustness/signup.mjs`; report in oa-commercial
   so a second Enter closed the dialog and abandoned the sign-up. Focus now
   stays on the dialog, and `getModalFocusable()` skips the hidden card's
   controls.
-- **Saved account, new name.** `prepareUsernameContinuation` used to send
-  every name to login when an account was saved (a signed-out or expired
-  one included): "Authentication failed", forever. The saved name is still a
-  login with no request, and another existing name is still a login. A new
-  name throws `SAVED_ACCOUNT_MISMATCH` ("This browser remembers "x". Forget
-  it to create a new account."), and the form then shows Forget saved account
-  (`savedAccountMismatch`). Forget keeps the typed name.
+- **Saved account, new name.** The username field preserves capitalization. An
+  available spelling opens registration even when another account is saved.
+  Its passkey and verified session bind the new account before the client
+  switches its encrypted data scope. Cancelling keeps the old binding.
 - **Reservation across a reload.** `prepareAccount` also writes
   `oa-held-username-registration-v1` to sessionStorage (name, account number,
   init options, `at`; no key material). `takeHeldRegistration` falls back to
@@ -3086,9 +3083,7 @@ Found with oa-commercial `test-robustness/signup.mjs`; report in oa-commercial
 - **Errors.** `chat/domain/accountErrors.js` (pure, re-exported by
   accountService) turns browser, proxy and WebAuthn text into plain lines.
   The org's own sentences pass through.
-- **Sheets.** A refusal under `SHEET_REFUSED_MS` right after a click on
-  Create passkey (`sheetFromClick`) now says the browser didn't open the
-  prompt. Registration asks once for PRF when the credential reports
+- **Sheets.** Cancelling returns focus to the editable username. Registration asks once for PRF when the credential reports
   `prf.enabled` without a value. Closing the dialog calls
   `abortPasskeyCeremony()`.
 - **Ticket move.** When the move's redeem fails, `legacyMove` is kept with
@@ -6804,8 +6799,8 @@ reachable from the menu only in the composed commercial app.
   account. A username or legacy account is logged out and its saved local binding
   is cleared before the Google sign-in surface opens.
 - A restored username account satisfies
-  `/chat/?auth=username#username=...` only when its NFKC-normalized, trimmed,
-  lowercase username matches the requested username. A different username,
+  `/chat/?auth=username#username=...` only when its NFKC-normalized, trimmed
+  username matches the exact case of the requested username. A different username,
   Google account, or legacy account is logged out and cleared before the requested
   username lookup begins.
 - Matching verified/unlocked identities still continue directly, while matching

@@ -4,6 +4,7 @@ import { showSurface, hideSurface } from '../ui/uiMotion.js';
  * Modern, clean design matching ShareModals aesthetic
  */
 
+import { normalizeUsername } from '../domain/username.js';
 import { SLOT_NAMES } from '../extensions/extensionHost.js';
 import { isAmbiguousAccountFailure, toFriendlyAccountError } from '../domain/accountErrors.js';
 
@@ -21,9 +22,6 @@ const PASSKEY_INTRO_MS = 1500;
 // same name continues with it instead of asking for a new one the server
 // would refuse as "unavailable".
 const HELD_REGISTRATION_MS = 55000;
-// A sheet the user dismissed took them at least this long; one the browser
-// refused to open (no user activation left) comes back at once.
-const SHEET_REFUSED_MS = 600;
 // A server-side passkey challenge is short-lived (about a minute for login).
 // A sheet left open longer than this and then confirmed comes back rejected
 // with a generic message; the time tells us what really happened.
@@ -31,9 +29,6 @@ const SHEET_REFUSED_MS = 600;
 export const PASSKEY_INTRO_LINE = 'The Open Anonymity Project uses a passkey to secure your account.';
 const CHALLENGE_STALE_MS = 45000;
 const PASSKEY_EXPIRED_MESSAGE = 'That took a little too long, so the passkey request expired.';
-// Shown when the browser refuses the passkey sheet even after a click: it
-// never opened, so repeating the same card would look like a dead button.
-const PASSKEY_BLOCKED_MESSAGE = 'This browser didn\u2019t open the passkey prompt. Passkeys may be turned off here. Try again, or use another browser.';
 // The finish failed without saying whether the account was made; Try again
 // looks the name up first and signs in if it now exists.
 const REGISTRATION_UNCONFIRMED_MESSAGE = 'We couldn\u2019t confirm your new account. Check your connection, then try again.';
@@ -551,10 +546,7 @@ class AccountModal {
         this.dismissOverlaySidebar();
         this.usernameLoginIntent = true;
         this.identifierMode = 'username';
-        this.usernameInputValue = String(username || '')
-            .normalize('NFKC')
-            .trim()
-            .toLowerCase();
+        this.usernameInputValue = normalizeUsername(username);
         const state = this.accountState || {};
         // An explicit username owns this ceremony; remembered Google/legacy
         // unlock flags belong to the old account, not the requested username.
@@ -886,7 +878,6 @@ class AccountModal {
         const startedAt = Date.now();
         const success = await this.accountService.registerPasskeyForPreparedAccount();
         if (!isCurrent()) return;
-        const sheetMs = Date.now() - startedAt;
 
         if (success) {
             if (this.generatedUsername) {
@@ -933,26 +924,11 @@ class AccountModal {
             this.creationError = null;
         } else if (this.generatedUsername) {
             const cancelled = /cancel/i.test(this.accountState?.error || '');
-            if (cancelled && sheetMs < SHEET_REFUSED_MS) {
-                // The browser refused to open the sheet without a fresh
-                // click (the activation from Enter had lapsed): keep the
-                // name and offer the click. Refused right after a click, the
-                // click is not what is missing: say so, or the card would
-                // simply come back as if the button did nothing.
-                this.accountService.clearErrors?.();
-                this.creationStep = 'username_ready';
-                this.creationError = this.sheetFromClick ? PASSKEY_BLOCKED_MESSAGE : null;
-                this.waitingCaptionShown = false;
-            } else {
-                // Cancel is "not now": back to the start, name forgotten,
-                // nothing created or reserved. Any other failure goes back
-                // the same way with the reason under the form.
-                this.returnToUsernameForm(
-                    cancelled ? '' : toFriendlyAccountError({ message: this.accountState?.error }) || 'Passkey registration failed.',
-                    { hold: true }
-                );
-                return;
-            }
+            this.returnToUsernameForm(
+                cancelled ? '' : toFriendlyAccountError({ message: this.accountState?.error }) || 'Passkey registration failed.',
+                { hold: true }
+            );
+            return;
         } else {
             this.creationStep = 'passkey_retry';
             this.creationError = this.accountState?.error || 'Passkey registration failed.';
@@ -961,7 +937,7 @@ class AccountModal {
     }
 
     /**
-     * First-time setup is over: back to an empty username field. A
+     * Return to the editable username field with its spelling intact. A
      * reservation the server still honours (the sheet was cancelled or the
      * authenticator failed) is held, so typing the same name again within
      * its minute continues with it instead of being refused as unavailable;
@@ -975,12 +951,15 @@ class AccountModal {
             ? { username: this.generatedUsername, accountId: this.generatedAccountId, at: this.accountService.getPendingReservedAt?.() || Date.now() }
             : null;
         if (!held) {
-            this.accountService.cancelPendingAccount();
-            if (this.generatedUsername) this.accountService.forgetHeldRegistration?.();
+            if (this.generatedUsername) {
+                this.accountService.cancelPendingAccount();
+                this.accountService.forgetHeldRegistration?.();
+            }
         }
+        const username = this.generatedUsername || this.usernameInputValue;
         this.resetCreationFlow();
         this.heldRegistration = held;
-        this.usernameInputValue = '';
+        this.usernameInputValue = username;
         this.accountService.clearErrors();
         if (message) this.accountService.setError(message);
         this.render();
@@ -1110,19 +1089,14 @@ class AccountModal {
         }
         const username = this.usernameInputValue || this.accountState?.username || '';
         const viewVersion = this.loginViewVersion;
-        const held = this.takeHeldRegistration(String(username).normalize('NFKC').trim().toLowerCase());
+        const held = this.takeHeldRegistration(normalizeUsername(username));
         if (held) {
-            // Same name as the setup they backed out of a moment ago: its
-            // reservation and challenge are still good, so continue with
-            // them rather than asking the server for a name it holds for us.
             this.accountService.clearErrors();
-            this.registrationUnconfirmed = true;
             this.generatedUsername = held.username;
             this.generatedAccountId = held.accountId;
             this.creationStep = 'username_ready';
             this.creationError = null;
-            this.startPasskeyIntro(viewVersion);
-            return;
+            return this.handleUsernamePasskeyContinue();
         }
         this.usernameContinuePending = true;
         this.savedAccountMismatch = false;
@@ -1141,7 +1115,7 @@ class AccountModal {
                 // No /auth/init reservation or expiring registration challenge
                 // exists until the user clicks Create passkey on the explanation.
                 this.generatedAccountId = null;
-                this.generatedUsername = String(username).normalize('NFKC').trim().toLowerCase();
+                this.generatedUsername = normalizeUsername(username);
                 this.creationStep = 'username_ready';
                 this.creationError = null;
                 this.isLoadingAccountId = false;
@@ -1256,7 +1230,6 @@ class AccountModal {
                 this.accountService.setError(toFriendlyAccountError(error) || 'Unable to unlock. Please try again.');
             }
         } finally {
-            this.sheetFromClick = false;
             this.usernamePasskeyBusy = false;
             if (isCurrent()) {
                 this.render();
@@ -1268,7 +1241,7 @@ class AccountModal {
                 } else if (isSetup && this.creationStep === 'username_ready') {
                     // The browser refused the automatic sheet: the click is here.
                     this.focusModal('account-username-unlock-btn');
-                } else if (isSetup && this.creationStep === 'idle') {
+                } else if (this.creationStep === 'idle') {
                     this.focusModal('account-username-input');
                 }
             }
@@ -1348,6 +1321,8 @@ class AccountModal {
             if (success) {
                 this.close({ afterAuthentication: true });
                 this.app?.showToast?.('Account unlocked', 'success', 1500);
+            } else if (!usesAccountId && /cancel/i.test(this.accountState?.error || '')) {
+                this.returnToUsernameForm();
             } else if (usesAccountId && this.accountService.getState().recoveryRequired) {
                 this.showRecoveryInput = true;
                 this.render();
@@ -2564,7 +2539,6 @@ class AccountModal {
         const usernameUnlockBtn = document.getElementById('account-username-unlock-btn');
         if (usernameUnlockBtn) {
             usernameUnlockBtn.onclick = () => {
-                this.sheetFromClick = true;
                 void this.handleUsernamePasskeyContinue();
             };
         }

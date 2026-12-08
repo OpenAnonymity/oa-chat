@@ -28,6 +28,7 @@
 
 import { appleWebSignInAvailable } from '../domain/appleWebSignIn.js';
 import { ORG_API_BASE, ORG_AUTH_ORIGIN } from './orgEndpoints.js';
+import { normalizeUsername } from '../domain/username.js';
 import { chatDB } from '../db.js';
 import { generateRecoveryCode, isValidRecoveryCode, normalizeRecoveryCode } from './recoveryCode.js';
 import sessionService from './sessionService.js';
@@ -56,7 +57,7 @@ const ACCOUNT_SYNC_DERIVATION_KEY = 'account-sync-derivation-key';
 const ACCOUNT_SYNC_ID_KEY = 'account-sync-id-key';
 const ACCOUNT_REQUEST_TIMEOUT_MS = 10000;
 const OAUTH_COMPLETION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
+const USERNAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{1,30}[A-Za-z0-9])$/;
 const RESERVED_USERNAMES = new Set([
     'account',
     'accounts',
@@ -118,8 +119,11 @@ function normalizeAccountId(accountId) {
     return accountId.toString().replace(/[\s-]+/g, '').toUpperCase();
 }
 
-export function normalizeUsername(username) {
-    return String(username || '').normalize('NFKC').trim().toLowerCase();
+export { normalizeUsername };
+
+// Older org versions can omit the echoed username for a lowercase account.
+function matchesChallengeUsername(requested, echoed) {
+    return echoed == null ? requested === requested.toLowerCase() : echoed === requested;
 }
 
 export function validateUsername(username) {
@@ -130,7 +134,7 @@ export function validateUsername(username) {
             'Username must be 3–32 characters using letters, numbers, hyphens, or underscores'
         );
     }
-    if (RESERVED_USERNAMES.has(normalized)) {
+    if (RESERVED_USERNAMES.has(normalized.toLowerCase())) {
         throw new Error('That username is reserved');
     }
     return normalized;
@@ -1953,8 +1957,6 @@ class AccountService {
      */
     async prepareUsernameContinuation(usernameInput, { lookupOnly = false } = {}) {
         const username = validateUsername(usernameInput);
-        // A saved partition must be unlocked or explicitly forgotten, never
-        // replaced by a new reservation just because the user edited the name.
         if (this.pendingBrowserOAuth && !await this.cancelBrowserOAuthAttempt()) {
             throw new Error(this.state.error || 'Account changed. Reopen sign-in and try again.');
         }
@@ -1969,11 +1971,12 @@ class AccountService {
             if (error.status !== 401 || error.code !== 'AUTHENTICATION_FAILED') throw error;
         }
         const held = readHeldRegistration();
-        if (!savedAccount && held?.username === username && held.registerRequest) {
+        if (held?.username === username && held.registerRequest &&
+            (held.previousAccountId || null) === (this.state.accountId || null)) {
             // Retry the exact credential/wrapper after an ambiguous finish.
             // Never create a second credential for this user handle.
             try {
-                await this.submitUsernameRegistration(held.registerRequest);
+                await this.submitUsernameRegistration(held.registerRequest, { previousAccountId: held.previousAccountId });
             } catch (error) {
                 if (isAmbiguousAccountFailure(error)) throw error;
                 // A concurrent/lost successful finish can reject its replay.
@@ -1991,12 +1994,7 @@ class AccountService {
             writeHeldRegistration(null);
             return { kind: 'login' };
         }
-        if (savedAccount && !await this.discardUnfinishedLegacyOAuth()) {
-            // A new name on a browser that remembers another account: say so,
-            // and offer the way out (Forget), instead of a login for a name
-            // that does not exist ("Authentication failed", forever).
-            throw savedAccountMismatchError(this.state);
-        }
+        if (savedAccount) await this.discardUnfinishedLegacyOAuth();
         if (lookupOnly) return { kind: 'register' };
         try {
             await this.prepareAccount(username);
@@ -2011,7 +2009,31 @@ class AccountService {
         }
     }
 
-    async submitUsernameRegistration(request, assertCurrent = () => {}) {
+    async submitUsernameRegistration(request, { assertCurrent = () => {}, previousAccountId, masterKey } = {}) {
+        if (previousAccountId) {
+            const accountId = request.accountId;
+            const checkBinding = async () => {
+                await this.recoverAbandonedOAuthLocked({ registering: true });
+                const saved = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
+                const marker = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+                if (this.state.accountId !== previousAccountId || saved?.accountId !== previousAccountId ||
+                    (marker && (marker.accountId !== accountId || marker.registerFrom !== previousAccountId))) {
+                    throw new Error('Account changed in another window. Sign in to continue.');
+                }
+                assertCurrent();
+            };
+            await this.switchUsernameBinding({
+                accountId, username: request.username, credentialId: request.credential.id, assertCurrent,
+                checkBinding, pendingMarker: { accountId, registerFrom: previousAccountId },
+                authenticate: async () => {
+                    await fetchJson('/auth/register', request);
+                    // A replay only retains the encrypted wrapper. Leave the pending
+                    // marker until sign-in proves the new credential and unwraps it.
+                    return masterKey;
+                }
+            });
+            return;
+        }
         return withAccountDataLock(async () => {
             assertCurrent();
             await this.recoverAbandonedOAuthLocked({ registering: true });
@@ -2030,8 +2052,10 @@ class AccountService {
         const username = usernameInput === null
             ? null
             : validateUsername(usernameInput);
-        if (username && (this.state.accountId || this.localAccountContinuity)) {
-            throw new Error('Forget the saved account before creating a different account');
+        const previousAccountId = this.state.accountId || null;
+        const loginGeneration = this.loginGeneration || 0;
+        if (username && !previousAccountId && this.localAccountContinuity) {
+            throw savedAccountMismatchError(this.state);
         }
 
         // Request account ID and challenge from server
@@ -2057,6 +2081,8 @@ class AccountService {
         this.pendingAccount = {
             accountId,
             username: confirmedUsername,
+            previousAccountId,
+            loginGeneration,
             masterKey,
             initData,       // Store server response for passkey registration
             reservedAt: Date.now(),
@@ -2067,6 +2093,7 @@ class AccountService {
         if (confirmedUsername) {
             writeHeldRegistration({
                 username: confirmedUsername,
+                previousAccountId,
                 accountId,
                 initData,
                 at: this.pendingAccount.reservedAt
@@ -2206,7 +2233,8 @@ class AccountService {
 
         const pending = this.pendingAccount;
         const assertCurrent = () => {
-            if (this.pendingAccount !== pending) {
+            if (this.pendingAccount !== pending || (pending.previousAccountId &&
+                pending.loginGeneration !== (this.loginGeneration || 0))) {
                 throw new Error('Account setup was cancelled. Please start again.');
             }
         };
@@ -2259,7 +2287,7 @@ class AccountService {
         if (username) {
             // Only the encrypted wrapper and public WebAuthn response persist;
             // never the master key or PRF bytes. Persist before the request.
-            const held = { username, accountId, initData: pending.initData,
+            const held = { username, accountId, previousAccountId: pending.previousAccountId, initData: pending.initData,
                 at: pending.reservedAt, registerRequest };
             writeHeldRegistration(held);
             const persisted = readHeldRegistration();
@@ -2268,7 +2296,16 @@ class AccountService {
             }
         }
         if (username) {
-            await this.submitUsernameRegistration(registerRequest, assertCurrent);
+            await this.submitUsernameRegistration(registerRequest, {
+                previousAccountId: pending.previousAccountId, masterKey, assertCurrent
+            });
+            if (pending.previousAccountId) {
+                writeHeldRegistration(null);
+                this.pendingAccount = null;
+                this.updateStatus();
+                this.notify();
+                return true;
+            }
         } else {
             await fetchJson('/auth/register', registerRequest);
         }
@@ -2487,12 +2524,15 @@ class AccountService {
             writeHeldRegistration(null);
             return null;
         }
-        if (saved.username !== username || this.state.accountId || this.localAccountContinuity) return null;
+        if (saved.username !== username || (this.state.accountId || null) !== (saved.previousAccountId || null) ||
+            (!this.state.accountId && this.localAccountContinuity)) return null;
         this.cancelPendingAccount();
         this.pendingAccount = {
             accountId,
             username,
             masterKey: crypto.getRandomValues(new Uint8Array(32)),
+            previousAccountId: saved.previousAccountId || null,
+            loginGeneration: this.loginGeneration || 0,
             initData: saved.initData,
             reservedAt: saved.at,
             credential: null,
@@ -3638,6 +3678,7 @@ class AccountService {
             }
         }
 
+        let prompting = false;
         const normalizedUsername = username ? validateUsername(username) : null;
         let accountId = normalizeAccountId(accountIdInput || this.state.accountId);
         if (!accountId && !normalizedUsername) {
@@ -3664,7 +3705,8 @@ class AccountService {
             accountId = normalizeAccountId(challengeData.accountId || accountId);
             if (!accountId) throw new Error('Authentication failed');
             const challengeId = normalizedUsername ? challengeData.challengeId : null;
-            if (normalizedUsername && !challengeId) {
+            if (normalizedUsername && (!challengeId ||
+                !matchesChallengeUsername(normalizedUsername, challengeData.username))) {
                 throw new Error('Authentication failed');
             }
             if (!normalizedUsername && challengeData?.wrappedKeyRecovery) {
@@ -3673,14 +3715,16 @@ class AccountService {
 
             const prfInput = await digestAccountId(accountId);
             const publicKey = buildRequestOptions(challengeData, prfInput);
+            prompting = true;
             const assertion = await navigator.credentials.get({
                 publicKey,
                 mediation
             });
 
             if (!assertion) {
-                throw new Error('Passkey request was cancelled');
+                throw new DOMException('Passkey request was cancelled', 'NotAllowedError');
             }
+            prompting = false;
             // The sheet is done; what remains is ours (login, decrypt).
             this.setState({ action: 'unlocking' });
 
@@ -3754,8 +3798,9 @@ class AccountService {
             
             return true;
         } catch (error) {
-            // Record failed attempt for rate limiting (unless silent)
-            if (!silent) {
+            // Dismissing the native sheet must allow an immediate edit and retry.
+            const dismissed = prompting && ['NotAllowedError', 'AbortError'].includes(error?.name);
+            if (!silent && !dismissed) {
                 this.recordFailedAttempt();
             }
             if (!silent) {
@@ -3790,33 +3835,54 @@ class AccountService {
      * never enters this method. The same lock used by ticket/sync writers keeps
      * old-account requests out of the shared-cookie transition. */
     async completeUsernameLogin({ accountId, username, challengeId, assertion, prfBytes, loginGeneration }) {
-        let masterKey;
-        let started = false;
         const assertCurrent = () => {
             if ((this.loginGeneration || 0) !== loginGeneration) {
                 throw new Error('Account changed in another window. Please try again.');
             }
         };
         try {
+            assertCurrent();
+            await this.switchUsernameBinding({
+                accountId, username, credentialId: assertion.id, assertCurrent,
+                authenticate: async () => {
+                    const loginData = await fetchJson('/auth/login', {
+                        accountId, username, challengeId, credentialId: assertion.id,
+                        assertion: assertionToJSON(assertion)
+                    });
+                    const wrapped = decodeWrappedKey(loginData?.wrappedKeyPasskey);
+                    if (!wrapped?.ciphertext || !wrapped?.iv) throw new Error('Passkey unwrap data missing.');
+                    return decryptBytes(await importAesKey(prfBytes), wrapped);
+                }
+            });
+        } finally {
+            prfBytes.fill(0);
+        }
+    }
+
+    async switchUsernameBinding({ accountId, username, credentialId, assertCurrent, authenticate,
+        checkBinding, pendingMarker = { accountId } }) {
+        let masterKey;
+        let started = false;
+        try {
             await withAccountDataLock(async () => {
                 assertCurrent();
+                if (checkBinding) await checkBinding();
                 started = true;
                 ++this.syncInitializationGeneration;
                 syncService.clearCredentials();
                 this.setState({ sessionVerified: false, accountScopeReady: false, ticketSyncReady: false });
                 // Leave this marker on uncertain failure (including a lost login
                 // response). Reload must not restore X's keys with Y's cookies.
-                await chatDB.saveSetting(ACCOUNT_LOGIN_PENDING_KEY, { accountId });
+                await chatDB.saveSetting(ACCOUNT_LOGIN_PENDING_KEY, pendingMarker);
                 storageEvents.init();
                 storageEvents.broadcast(ACCOUNT_LOGIN_EVENT, { accountId });
-                const loginData = await fetchJson('/auth/login', {
-                    accountId, username, challengeId, credentialId: assertion.id,
-                    assertion: assertionToJSON(assertion)
-                });
-                const wrapped = decodeWrappedKey(loginData?.wrappedKeyPasskey);
-                if (!wrapped?.ciphertext || !wrapped?.iv) throw new Error('Passkey unwrap data missing.');
-                masterKey = await decryptBytes(await importAesKey(prfBytes), wrapped);
+                masterKey = await authenticate();
+                if (!masterKey) return;
                 if (!await sessionService.doesSessionExist()) throw new Error('Sign-in could not be confirmed. Please try again.');
+                const identity = await fetchJson('/auth/keyring', null, { method: 'GET' });
+                if (normalizeAccountId(identity?.accountId) !== accountId) {
+                    throw new Error('The session could not be verified for this account. Please sign in again.');
+                }
                 const [cryptoKey, derivationKey, idKey] = await Promise.all([
                     crypto.subtle.importKey('raw', masterKey, 'AES-GCM', false, ['encrypt', 'decrypt']),
                     crypto.subtle.importKey('raw', masterKey, 'HKDF', false, ['deriveKey']),
@@ -3827,7 +3893,7 @@ class AccountService {
                 // Old account tickets remain in their scope until activation below.
                 await chatDB.updateSettings([
                     { key: ACCOUNT_SETTINGS_KEY, value: {
-                        accountId, username, credentialId: assertion.id,
+                        accountId, username, credentialId,
                         encryptionMode: 'LEGACY_PASSKEY', updatedAt: Date.now()
                     } },
                     { key: ACCOUNT_KEY_BUNDLE, value: { accountId, cryptoKey, derivationKey, idKey, version: 1 } }
@@ -3842,7 +3908,7 @@ class AccountService {
                 this.recoveryPayload = null;
                 this.keyringWrappers = [];
                 Object.assign(this.state, {
-                    accountId, username, credentialId: assertion.id, encryptionCredentialId: null,
+                    accountId, username, credentialId, encryptionCredentialId: null,
                     encryptionMode: 'LEGACY_PASSKEY', sessionVerified: true,
                     googleLinked: false, appleLinked: false, oauthProvider: null, oauthEmail: null,
                     oauthSetupRequired: false, oauthRecoveryRequired: false,
@@ -3850,6 +3916,7 @@ class AccountService {
                     recoveryConfirmed: false, recoveryCode: null, recoveryRequired: false
                 });
             });
+            if (!masterKey) return;
             assertCurrent();
             if (!await this.initializeSync(false)) {
                 throw new Error('Account changed while signing in. Please try again.');
@@ -3860,8 +3927,6 @@ class AccountService {
             masterKey?.fill(0);
             if (started) this.lock();
             throw error;
-        } finally {
-            prfBytes.fill(0);
         }
     }
 

@@ -54,7 +54,7 @@ test('Google to username arrival authenticates once without clearing the old acc
     const f = fixture(t);
     await f.routing();
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(f.calls, ['continue:winter-owl']);
+    assert.deepEqual(f.calls, ['continue:Winter-OWL']);
     assert.equal(f.state().accountId, 'old-google');
     assert.equal(f.state().sessionVerified, true);
     assert.equal(f.frames[0], 'waiting');
@@ -65,7 +65,7 @@ test('an idle restoration form is reused for the submitted username', async t =>
     f.modal.isOpen = true;
     await f.routing();
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(f.calls, ['continue:winter-owl']);
+    assert.deepEqual(f.calls, ['continue:Winter-OWL']);
     assert.equal(f.modal.getIdentifierMode(), 'username');
     assert.equal(f.frames[0], 'waiting');
 });
@@ -100,7 +100,7 @@ test('reusing an idle restoration dialog retires its scheduled old-account expla
     f.release();
     await routed;
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(f.calls, ['continue:winter-owl']);
+    assert.deepEqual(f.calls, ['continue:Winter-OWL']);
 });
 
 for (const alreadyOpen of [false, true]) {

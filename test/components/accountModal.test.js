@@ -467,7 +467,7 @@ test('ordinary username entry prefills and focuses the username field', () => {
         modal.openForUsername('  Winter-OWL  ');
         assert.equal(modal.isOpen, true);
         assert.equal(modal.identifierMode, 'username');
-        assert.equal(modal.usernameInputValue, 'winter-owl');
+        assert.equal(modal.usernameInputValue, 'Winter-OWL');
         assert.deepEqual(focused, ['account-username-input']);
     } finally {
         modal.destroy();
@@ -909,7 +909,7 @@ test('landing handoff goes straight to the passkey for returning accounts; new o
             if (next === 'login') {
                 // The lookup resolved to an existing account: the passkey prompt
                 // opened at once, behind an untitled "Confirm with your passkey" card.
-                assert.deepEqual(calls, [['prepare', 'winter-owl'], ['login']]);
+                assert.deepEqual(calls, [['prepare', 'Winter-OWL'], ['login']]);
                 const waiting = frames.find(html => html.includes('aria-busy="true"'));
                 assert.match(waiting, /account-unlock-card-untitled" data-waiting="true"/);
                 // Spinner only on the dimmed page; the card itself is not drawn.
@@ -926,7 +926,7 @@ test('landing handoff goes straight to the passkey for returning accounts; new o
                 // passkey comes next and why, nothing is reserved yet, no
                 // card is drawn, and the sheet opens on its own once the
                 // moment has passed.
-                assert.deepEqual(calls, [['prepare', 'winter-owl']]);
+                assert.deepEqual(calls, [['prepare', 'Winter-OWL']]);
                 assert.equal(modal.usernameIntroPending, true);
                 const intro = frames.at(-1);
                 assert.match(intro, /account-unlock-card-untitled" data-waiting="true"/);
@@ -938,7 +938,7 @@ test('landing handoff goes straight to the passkey for returning accounts; new o
                 assert.equal(modal.isOpen, true);
                 await pass();
                 assert.equal(modal.usernameIntroPending, false);
-                assert.deepEqual(calls, [['prepare', 'winter-owl'], ['init', 'winter-owl'], ['register']]);
+                assert.deepEqual(calls, [['prepare', 'Winter-OWL'], ['init', 'Winter-OWL'], ['register']]);
                 assert.equal(modal.isOpen, false);
             }
             assert.equal(modal.usernameHandoffPending, false);
@@ -949,7 +949,7 @@ test('landing handoff goes straight to the passkey for returning accounts; new o
     }
 });
 
-test('a cancelled username prompt keeps retry on the explanation; lookup errors keep the editable form', async () => {
+test('a cancelled username prompt and lookup errors return to the editable form', async () => {
     const originalDocument = globalThis.document;
     globalThis.document = { activeElement: null };
     try {
@@ -959,20 +959,15 @@ test('a cancelled username prompt keeps retry on the explanation; lookup errors 
                 modal.accountService.prepareUsernameContinuation = async () => { throw new Error('Offline'); };
             }
             if (failure === 'cancel') {
-                modal.handleAccountPasskeyUnlock = async () => {
+                modal.handleAccountPasskeyUnlock = AccountModal.prototype.handleAccountPasskeyUnlock;
+                modal.accountService.unlockWithUsername = async () => {
                     calls.push(['login']);
                     modal.accountState.error = 'Passkey cancelled';
                 };
             }
             await modal.openForUsername('winter-owl', null, { autoContinue: true });
             if (failure === 'cancel') {
-                // The automatic prompt was cancelled: retry waits for a click.
-                assert.doesNotMatch(frames.at(-1), /Welcome back|<h2/);
-                assert.match(frames.at(-1), /account-unlock-card-untitled/);
-                assert.doesNotMatch(frames.at(-1), /data-waiting/); // failed: the card is drawn
-                assert.doesNotMatch(frames.at(-1), /account-unlock-waiting/);
-                assert.match(frames.at(-1), /Try again/);
-                assert.match(frames.at(-1), /Passkey wasn’t confirmed\./);
+                assert.equal(frames.at(-1), '<form>Username form</form>');
                 assert.equal(modal.isOpen, true);
             } else {
                 assert.equal(frames.at(-1), '<form>Username form</form>');
@@ -988,11 +983,11 @@ test('a cancelled username prompt keeps retry on the explanation; lookup errors 
     }
 });
 
-test('a cancelled automatic username prompt restores focus to Try again', async () => {
+test('a cancelled automatic username prompt restores focus to the editable username', async () => {
     const originalDocument = globalThis.document;
     const body = { id: 'body' };
     const retry = {
-        id: 'account-username-unlock-btn',
+        id: 'account-username-input',
         focus() { globalThis.document.activeElement = this; }
     };
     globalThis.document = {
@@ -1007,7 +1002,8 @@ test('a cancelled automatic username prompt restores focus to Try again', async 
             querySelector() { return null; }
         };
         modal.focusModal = AccountModal.prototype.focusModal;
-        modal.handleAccountPasskeyUnlock = async () => {
+        modal.handleAccountPasskeyUnlock = AccountModal.prototype.handleAccountPasskeyUnlock;
+                modal.accountService.unlockWithUsername = async () => {
             globalThis.document.activeElement = body;
             modal.accountState.error = 'Passkey cancelled';
             return false;
@@ -1018,7 +1014,7 @@ test('a cancelled automatic username prompt restores focus to Try again', async 
 
         assert.equal(globalThis.document.activeElement, retry);
         assert.equal(modal.usernamePasskeyBusy, false);
-        assert.equal(modal.usernameUnlockReady, true);
+        assert.equal(modal.usernameUnlockReady, false);
     } finally {
         globalThis.document = originalDocument;
     }
@@ -1089,10 +1085,10 @@ test('Continue prompts the passkey at once for returning accounts; new accounts 
     });
 });
 
-test('cancelling the first-time sheet goes back to an empty username field; a refused sheet keeps the name and offers the click', async () => {
+test('cancelling the first-time sheet returns the exact spelling to the editable field', async () => {
     const run = async ({ error, sheetMs }) => {
         const { modal, calls } = continuationModal('register');
-        modal.generatedUsername = 'winter-owl';
+        modal.generatedUsername = 'Winter-Owl';
         modal.generatedAccountId = '1234567890123456';
         modal.creationStep = 'passkey';
         modal.handlePasskeyRegistration = AccountModal.prototype.handlePasskeyRegistration;
@@ -1107,36 +1103,20 @@ test('cancelling the first-time sheet goes back to an empty username field; a re
     };
     mock.timers.enable({ apis: ['Date'] });
     try {
-        // The user dismissed the sheet: "not now". Back to the start, name
-        // forgotten, nothing reserved, nothing said.
-        let { modal, calls } = await run({ error: 'Passkey creation was cancelled', sheetMs: 1500 });
-        assert.equal(modal.creationStep, 'idle');
-        assert.equal(modal.generatedUsername, null);
-        assert.equal(modal.usernameInputValue, '');
-        // The server still honours the reservation, so it is held: the same
-        // name typed again within its minute continues with it rather than
-        // asking for a name the server would refuse as unavailable.
-        assert.deepEqual(calls, [['clear']]);
-        assert.deepEqual(modal.heldRegistration, { username: 'winter-owl', accountId: '1234567890123456', at: Date.now() });
-
-        // The browser refused to open the sheet at all (no activation left):
-        // the same "cancelled" error, but instantly. Keep the name and offer
-        // Create passkey, whose click is the activation.
-        ({ modal, calls } = await run({ error: 'Passkey creation was cancelled', sheetMs: 50 }));
-        assert.equal(modal.creationStep, 'username_ready');
-        assert.equal(modal.generatedUsername, 'winter-owl');
-        assert.deepEqual(calls, [['clear']]);
-        const card = modal.renderUsernameUnlockUI();
-        assert.doesNotMatch(card, /data-waiting|account-unlock-waiting|role="alert"|Try again/);
-        assert.match(card, /Create a passkey\. It encrypts your tickets and preferences so only you can access them\./);
-        assert.match(card, /id="account-username-unlock-btn"[^>]*>\s*<span>Create passkey<\/span>/);
-
+        for (const sheetMs of [50, 1500]) {
+            const { modal, calls } = await run({ error: 'Passkey creation was cancelled', sheetMs });
+            assert.equal(modal.creationStep, 'idle');
+            assert.equal(modal.generatedUsername, null);
+            assert.equal(modal.usernameInputValue, 'Winter-Owl');
+            assert.deepEqual(calls, [['clear']]);
+            assert.deepEqual(modal.heldRegistration, { username: 'Winter-Owl', accountId: '1234567890123456', at: Date.now() });
+        }
         // Any other failure is back to the start too, with the reason.
-        ({ modal, calls } = await run({ error: 'Authenticator returned no PRF output', sheetMs: 1500 }));
+        const { modal, calls } = await run({ error: 'Authenticator returned no PRF output', sheetMs: 1500 });
         assert.equal(modal.creationStep, 'idle');
-        assert.equal(modal.usernameInputValue, '');
+        assert.equal(modal.usernameInputValue, 'Winter-Owl');
         assert.deepEqual(calls.at(-1), ['error', 'Authenticator returned no PRF output']);
-        assert.equal(modal.heldRegistration?.username, 'winter-owl');
+        assert.equal(modal.heldRegistration?.username, 'Winter-Owl');
     } finally {
         mock.timers.reset();
     }
@@ -1231,16 +1211,14 @@ test('a free username reserves the account once the explanation has been held; B
         assert.equal(calls.filter(([action]) => action === 'init').length, 1);
         assert.equal(calls.at(-1)[0], 'register');
 
-        // Back, then the same name again: recheck existence, no second /auth/init —
-        // the held reservation and its challenge carry on after the intro.
+        // Back, then the same name resumes the reserved challenge on the click.
         modal.handleUsernamePasskeyBack();
         assert.notEqual(calls.at(-1)[0], 'cancel');
         assert.equal(modal.generatedAccountId, null);
         await modal.handleAccountContinue();
-        assert.equal(modal.usernameIntroPending, true);
+        assert.equal(modal.usernameIntroPending, false);
         assert.equal(modal.generatedAccountId, '1234567890123456');
-        await pass();
-        assert.equal(calls.filter(([action]) => action === 'prepare').length, 2);
+        assert.equal(calls.filter(([action]) => action === 'prepare').length, 1);
         assert.equal(calls.filter(([action]) => action === 'init').length, 1);
         assert.equal(calls.at(-1)[0], 'register');
 
