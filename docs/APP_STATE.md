@@ -9712,3 +9712,9 @@ Dismissing the passkey or canceling the dialog releases that attempt. A previous
 saved identity stays on the device and requires authentication again after a switch.
 The regression in `test/services/googleAccountSwitch.test.js` cancels at the native
 credential boundary and completes a new username registration in the same session.
+
+
+A tab now holds a browser-managed Web Lock during a provisional OAuth passkey
+prompt. A fresh tab can revoke the abandoned session after the original tab
+closes. An open tab retains ownership even when a second one opens the sign-in
+form. The commercial signup regression G10 exercises both paths in Chromium.

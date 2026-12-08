@@ -741,6 +741,22 @@ export const HELD_REGISTRATION_MS = 55000;
 // Only the random ownership token survives a same-tab reload. The database
 // remains authoritative when another window has started or finished sign-in.
 const OAUTH_ATTEMPT_STORAGE_KEY = 'oa-provisional-oauth';
+// The browser releases a document's Web Locks when that tab closes. Acquire
+// before publishing the marker so another tab can never see a false vacancy.
+async function claimOAuthAttempt(id) {
+    const locks = globalThis.navigator?.locks;
+    if (!locks?.request) return null;
+    return new Promise(resolve => {
+        locks.request(`oa-oauth-attempt:${id}`, { ifAvailable: true }, lock => {
+            if (!lock) {
+                resolve(null);
+                return;
+            }
+            return new Promise(release => resolve(release));
+        }).catch(() => resolve(null));
+    }).catch(() => null);
+}
+
 function readOAuthAttemptId() {
     try { return globalThis.sessionStorage?.getItem(OAUTH_ATTEMPT_STORAGE_KEY); }
     catch { return null; }
@@ -1228,6 +1244,7 @@ class AccountService {
                 ]
             );
             if (completingOAuth) {
+                attempt.release?.();
                 this.pendingBrowserOAuth = null;
                 storeOAuthAttemptId(null);
             }
@@ -1542,10 +1559,10 @@ class AccountService {
             if (!chatDB.db && typeof chatDB.init === 'function') {
                 await chatDB.init();
             }
-            const abandonedId = readOAuthAttemptId();
-            if (abandonedId && !this.pendingBrowserOAuth) {
-                this.pendingBrowserOAuth = { id: abandonedId };
-                await this.cancelBrowserOAuthAttempt();
+            // Normal startup needn't queue behind another tab's encrypted sync.
+            // Recovery re-reads the marker under the lock before touching the session.
+            if ((await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY))?.attemptId) {
+                await withAccountDataLock(() => this.recoverAbandonedOAuthLocked());
             }
             await this.releasePreviousVersionAccountIfNeeded();
             // Load account settings (accountId, credentialId, etc.)
@@ -1996,6 +2013,8 @@ class AccountService {
 
     async submitUsernameRegistration(request, assertCurrent = () => {}) {
         return withAccountDataLock(async () => {
+            assertCurrent();
+            await this.recoverAbandonedOAuthLocked({ registering: true });
             await syncService.assertAccountBinding(request.accountId);
             assertCurrent();
             return fetchJson('/auth/register', request);
@@ -2556,13 +2575,21 @@ class AccountService {
             const attempt = sameAccount ? null : { id: crypto.randomUUID(), accountId };
             storeOAuthAttemptId(attempt?.id);
             if (attempt) {
-                await chatDB.updateSettings([{
-                    key: ACCOUNT_LOGIN_PENDING_KEY, value: { provider, attemptId: attempt.id }
-                }], [ACCOUNT_KEY_BUNDLE, ACCOUNT_MASTER_CRYPTO_KEY,
-                    ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY, ACCOUNT_SYNC_ID_KEY]);
+                attempt.release = await claimOAuthAttempt(attempt.id);
+                try {
+                    await chatDB.updateSettings([{
+                        key: ACCOUNT_LOGIN_PENDING_KEY,
+                        value: { provider, attemptId: attempt.id, ownerLock: Boolean(attempt.release) }
+                    }], [ACCOUNT_KEY_BUNDLE, ACCOUNT_MASTER_CRYPTO_KEY,
+                        ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY, ACCOUNT_SYNC_ID_KEY]);
+                } catch (error) {
+                    attempt.release?.();
+                    throw error;
+                }
             } else {
                 await chatDB.updateSettings([{ key: ACCOUNT_SETTINGS_KEY, value: settings }], [ACCOUNT_LOGIN_PENDING_KEY]);
             }
+            this.pendingBrowserOAuth?.release?.();
             this.pendingBrowserOAuth = attempt;
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
             if (this.state.accountId !== accountId) {
@@ -2618,38 +2645,60 @@ class AccountService {
         }
     }
 
-    /** Abandon only this tab's unfinished exchange, even if another tab signed in meanwhile. */
+    // Caller holds the account data lock across ownership, revocation and cleanup.
+    async recoverAbandonedOAuthLocked({ registering = false } = {}) {
+        if (this.pendingBrowserOAuth) return;
+        const marker = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+        if (!marker?.attemptId) return;
+        const attempt = { id: marker.attemptId };
+        if (marker.ownerLock) {
+            attempt.release = await claimOAuthAttempt(attempt.id);
+            if (!attempt.release) return; // another document still owns the prompt
+        } else if (readOAuthAttemptId() !== attempt.id) {
+            // Older clients have no liveness signal. Only an explicit, signed
+            // registration in a browser with no remembered account may switch.
+            if (!registering || (await chatDB.getSetting(ACCOUNT_SETTINGS_KEY))?.accountId) return;
+        }
+        this.pendingBrowserOAuth = attempt;
+        storeOAuthAttemptId(attempt.id);
+        await this.cancelBrowserOAuthAttemptLocked(attempt);
+    }
+
     async cancelBrowserOAuthAttempt(attempt = this.pendingBrowserOAuth) {
         if (!attempt) return false;
-        return withAccountDataLock(async () => {
-            if (this.pendingBrowserOAuth !== attempt) return false;
-            const pending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
-            if (pending?.attemptId !== attempt.id) {
-                this.pendingBrowserOAuth = null;
-                storeOAuthAttemptId(null);
-                return false;
-            }
-            const saved = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
-            this.abortPasskeyCeremony();
-            // If revocation fails, keep the marker. No cached keys may be
-            // restored against a cookie whose identity is uncertain.
-            try {
-                await sessionService.signOut();
-            } catch {
-                this.setState({ busy: false, action: null,
-                    error: 'Could not end the previous sign-in. Check your connection and try again.' });
-                return false;
-            }
-            await chatDB.updateSettings([], [ACCOUNT_LOGIN_PENDING_KEY]);
+        return withAccountDataLock(() => this.cancelBrowserOAuthAttemptLocked(attempt));
+    }
+
+    async cancelBrowserOAuthAttemptLocked(attempt) {
+        if (this.pendingBrowserOAuth !== attempt) return false;
+        const pending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+        if (pending?.attemptId !== attempt.id) {
+            attempt.release?.();
             this.pendingBrowserOAuth = null;
             storeOAuthAttemptId(null);
-            this.lock({ accountChanged: true });
-            this.resetSavedAccountState();
-            if (saved?.accountId) this.restoreSavedIdentity(saved);
-            syncService.setLocalAccountScope(saved?.accountId || null);
-            this.setState({ busy: false, action: null, error: null, accountHandoffPending: false });
-            return true;
-        });
+            return false;
+        }
+        const saved = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
+        this.abortPasskeyCeremony();
+        // If revocation fails, keep the marker. No cached keys may be
+        // restored against a cookie whose identity is uncertain.
+        try {
+            await sessionService.signOut();
+        } catch {
+            this.setState({ busy: false, action: null,
+                error: 'Could not end the previous sign-in. Check your connection and try again.' });
+            return false;
+        }
+        await chatDB.updateSettings([], [ACCOUNT_LOGIN_PENDING_KEY]);
+        attempt.release?.();
+        this.pendingBrowserOAuth = null;
+        storeOAuthAttemptId(null);
+        this.lock({ accountChanged: true });
+        this.resetSavedAccountState();
+        if (saved?.accountId) this.restoreSavedIdentity(saved);
+        syncService.setLocalAccountScope(saved?.accountId || null);
+        this.setState({ busy: false, action: null, error: null, accountHandoffPending: false });
+        return true;
     }
 
     /** Complete a landing-page token without a second popup, or start a new
@@ -4106,6 +4155,7 @@ class AccountService {
     }
 
     beginSharedAccountHandoff() {
+        this.pendingBrowserOAuth?.release?.();
         this.pendingBrowserOAuth = null;
         this.state.accountHandoffPending = true;
         this.lock({ accountChanged: true });

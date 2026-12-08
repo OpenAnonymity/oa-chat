@@ -208,3 +208,10 @@ A browser OAuth exchange for a different identity keeps the existing account set
 until passkey confirmation. A random attempt token guards shared-cookie operations.
 The confirmed account and its non-extractable keys are installed together. Canceling
 returns to the saved identity, or to an empty registration form on a fresh browser.
+
+The provisional marker records whether its tab obtained a Web Lock. Chat checks
+that lock before recovering a closed tab's attempt. The browser releases the
+lock on document destruction, so recovery also works after a crash. For older
+markers without ownership information, a fresh tab can replace the pending
+session when submitting a username registration if no established identity is
+saved. An uncertain exchange without an attempt ID keeps its existing protections.

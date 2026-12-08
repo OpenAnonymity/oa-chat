@@ -272,3 +272,25 @@ test('an offline cancellation keeps ownership so a later username attempt can fi
     assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
     assert.equal(service.pendingBrowserOAuth, null);
 });
+
+test('untracked OAuth attempts from previous builds can be replaced only at registration with no saved identity', async t => {
+    const {service, saved, mock} = fixture(t);
+    const marker = {provider:'google', attemptId:'prior-build'};
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, marker);
+    let signOuts = 0;
+    mock(sessionService, 'signOut', async () => { signOuts++; });
+    await service.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(signOuts, 0);
+    saved.clear();
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, marker);
+    await service.recoverAbandonedOAuthLocked();
+    assert.equal(signOuts, 0);
+    await service.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(signOuts, 1);
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, {provider:'google'});
+    await service.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(signOuts, 1);
+    assert.deepEqual(saved.get(ACCOUNT_LOGIN_PENDING_KEY), {provider:'google'});
+});
