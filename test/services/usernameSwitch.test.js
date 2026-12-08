@@ -12,7 +12,7 @@ const X = '1111111111111111';
 const Y = '2222222222222222';
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 
-async function setup(t, { stale = false, cancel = false, failLogin = false } = {}) {
+async function setup(t, { stale = false, cancel = false, failLogin = false, sessionId = Y } = {}) {
     const saved = [];
     const replace = (object, key, value) => {
         saved.push(() => { object[key] = original; });
@@ -66,8 +66,13 @@ async function setup(t, { stale = false, cancel = false, failLogin = false } = {
     replace(sessionService, 'doesSessionExist', async () => true);
     replace(sessionService, 'init', async () => {});
     replace(sessionService, 'fetch', async (url, options) => {
-        const body = JSON.parse(options.body);
+        const body = options.body ? JSON.parse(options.body) : null;
         requests.push({ url, body });
+        if (url.endsWith('/auth/keyring')) return Response.json({ accountId: sessionId });
+        if (url.endsWith('/auth/register')) {
+            assert.equal(settings.get(ACCOUNT_LOGIN_PENDING_KEY).registerFrom, X);
+            return Response.json({ accountId: Y });
+        }
         if (url.endsWith('/auth/challenge')) {
             assert.equal(body.credentialId, undefined, 'never offer X’s passkey for Y');
             return Response.json({ accountId: Y, challengeId: 'y-challenge', publicKey: {
@@ -91,7 +96,7 @@ async function setup(t, { stale = false, cancel = false, failLogin = false } = {
         get: async () => {
             assert.equal(settings.get('account-settings').accountId, X, 'X survives until passkey succeeds');
             assert.equal(settings.has(ACCOUNT_LOGIN_PENDING_KEY), false);
-            if (cancel) throw new DOMException('Canceled', 'NotAllowedError');
+            if (cancel) throw new DOMException('Canceled', typeof cancel === 'string' ? cancel : 'NotAllowedError');
             return {
                 id: 'y-passkey', rawId: new Uint8Array([3]).buffer, type: 'public-key',
                 response: { clientDataJSON: new Uint8Array([1]).buffer,
@@ -257,8 +262,38 @@ test('canceling Y’s passkey leaves X’s session, keys, tickets and settings u
     assert.equal(h.settings.get('account-settings').accountId, X);
     assert.deepEqual(h.settings.get('tickets-active'), [{ finalized_ticket: 'x-ticket' }]);
     assert.equal(h.requests.length, 1);
+    assert.equal(accountService.failedAttempts.length, 0);
     assert.equal(h.broadcasts.length, 0);
 });
+
+test('a native AbortError releases the username without throttling the next attempt', async t => {
+    await setup(t, { cancel: 'AbortError' });
+    assert.equal(await accountService.unlockWithUsername('second-user'), false);
+    assert.match(accountService.state.error, /cancel/);
+    assert.equal(accountService.failedAttempts.length, 0);
+});
+
+for (const sessionId of [X, Y]) {
+    test(`registering a second spelling verifies the session owner ${sessionId} before switching wallets`, async t => {
+        const h = await setup(t, { sessionId });
+        const request = { accountId: Y, username: 'First-User', credential: { id: 'second-passkey' } };
+        const registration = accountService.submitUsernameRegistration(request, {
+            previousAccountId: X, masterKey: h.targetKey
+        });
+        if (sessionId === X) {
+            await assert.rejects(registration, { accountCreated: true, message: /session could not be verified/ });
+            assert.equal(h.settings.get(ACCOUNT_LOGIN_PENDING_KEY).accountId, Y);
+            assert.equal(h.settings.get('account-key-bundle-v1').accountId, X);
+            assert.deepEqual(h.settings.get('tickets-active'), [{ finalized_ticket: 'x-ticket' }]);
+        } else {
+            await registration;
+            assert.equal(h.settings.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+            assert.equal(h.settings.get('account-settings').username, 'First-User');
+            assert.equal(h.settings.get('account-key-bundle-v1').accountId, Y);
+            assert.deepEqual(h.settings.get(`sync-account-data:${X}`)['tickets-active'], [{ finalized_ticket: 'x-ticket' }]);
+        }
+    });
+}
 
 test('uncertain login fails closed without deleting X’s wallet or restoring its keys on reload', async t => {
     const h = await setup(t, { failLogin: true });

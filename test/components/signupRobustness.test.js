@@ -63,32 +63,19 @@ test('a second Enter during the passkey wait lands on the dialog, not its invisi
     assert.deepEqual(modal.getModalFocusable(), [], 'the hidden card has no Tab stops');
 });
 
-test('a sheet the browser refuses right after a click says so instead of redrawing the same card', async () => {
-    const { modal } = signupModal({
-        generatedUsername: 'winter-owl',
-        generatedAccountId: '1234567890123456',
-        creationStep: 'passkey',
-        sheetFromClick: true
+test('cancel keeps the mixed-case reservation editable without completing registration', async () => {
+    const { modal, calls } = signupModal({
+        generatedUsername: 'Winter-Owl', generatedAccountId: '1234567890123456', creationStep: 'passkey'
     });
     modal.accountService.registerPasskeyForPreparedAccount = async () => {
-        modal.accountState = { ...modal.accountState, error: 'Passkey creation was cancelled' };
+        modal.accountState.error = 'Passkey creation was cancelled';
         return false;
     };
     await modal.handlePasskeyRegistration();
-    assert.equal(modal.creationStep, 'username_ready');
-    assert.match(modal.creationError, /didn’t open the passkey prompt/);
-
-    // Refused without a click (the activation from Enter lapsed): the plain
-    // Create passkey card, nothing to explain.
-    const second = signupModal({
-        generatedUsername: 'winter-owl', generatedAccountId: '1234567890123456', creationStep: 'passkey', sheetFromClick: false
-    }).modal;
-    second.accountService.registerPasskeyForPreparedAccount = async () => {
-        second.accountState = { ...second.accountState, error: 'Passkey creation was cancelled' };
-        return false;
-    };
-    await second.handlePasskeyRegistration();
-    assert.equal(second.creationError, null);
+    assert.equal(modal.creationStep, 'idle');
+    assert.equal(modal.usernameInputValue, 'Winter-Owl');
+    assert.equal(modal.heldRegistration.username, 'Winter-Owl');
+    assert.equal(calls.some(([kind]) => kind === 'init'), false);
 });
 
 test('a finish whose reply was lost signs in to the new account on Try again, not "unavailable"', async () => {

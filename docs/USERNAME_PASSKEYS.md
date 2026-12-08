@@ -76,7 +76,8 @@ and non-extractable key bundle for that OA account. If every synced copy of the
 passkey is lost, the encrypted account cannot be recovered; the public username
 alone is not proof of ownership.
 
-Usernames are normalized with NFKC, trimmed, lowercased, and limited to 3–32
+Usernames are case-sensitive. For example, `tom12` and `Tom12` can each own a separate account. Existing accounts keep their stored lowercase username.
+Usernames are normalized with NFKC, trimmed, and limited to 3–32
 ASCII letters, numbers, hyphens, or underscores. They must begin and end with a
 letter or number. The org stores and can see the username; avoiding a real
 name or a handle reused elsewhere remains advisable even though the compact
@@ -203,3 +204,15 @@ While restoring, the existing account loading surface hides the old identity and
 closes on success. Sending is blocked until the account is verified, unlocked,
 and its scope and initial ticket sync are ready. Only event type and account ID
 are broadcast locally; keys, tickets, chats and prompts are not broadcast.
+
+A browser OAuth exchange for a different identity keeps the existing account settings
+until passkey confirmation. A random attempt token guards shared-cookie operations.
+The confirmed account and its non-extractable keys are installed together. Canceling
+returns to the saved identity, or to an empty registration form on a fresh browser.
+
+The provisional marker records whether its tab obtained a Web Lock. Chat checks
+that lock before recovering a closed tab's attempt. The browser releases the
+lock on document destruction, so recovery also works after a crash. For older
+markers without ownership information, a fresh tab can replace the pending
+session when submitting a username registration if no established identity is
+saved. An uncertain exchange without an attempt ID keeps its existing protections.

@@ -171,14 +171,14 @@ test('an account switch before the post-passkey retry cancels stale restoration'
 });
 
 test('username normalization is canonical and rejects identifying email syntax', async () => {
-    assert.equal(normalizeUsername('  Winter-Owl  '), 'winter-owl');
+    assert.equal(normalizeUsername('  Winter-Owl  '), 'Winter-Owl');
 
     const originalState = { ...accountService.state };
     try {
         const result = await accountService.unlockWithUsername('person@example.com');
         assert.equal(result, false);
         assert.match(accountService.state.error, /3–32 characters/);
-        const reserved = await accountService.unlockWithUsername('admin');
+        const reserved = await accountService.unlockWithUsername('AdMiN');
         assert.equal(reserved, false);
         assert.match(accountService.state.error, /reserved/);
     } finally {
@@ -209,7 +209,7 @@ test('username login returns the exact opaque challenge transaction ID', async (
         const data = url.endsWith('/auth/challenge')
             ? {
                 accountId: '1234567890123456',
-                username: 'winter-owl',
+                username: 'Winter-Owl',
                 challengeId,
                 publicKey: {
                     challenge: 'Y2hhbGxlbmdl',
@@ -262,7 +262,7 @@ test('username login returns the exact opaque challenge transaction ID', async (
         const result = await accountService.unlockWithUsername('Winter-Owl');
         assert.equal(result, false); // Deliberately invalid wrapper stops after login.
         assert.equal(requests.length, 2);
-        assert.equal(requests[0].body.username, 'winter-owl');
+        assert.equal(requests[0].body.username, 'Winter-Owl');
         assert.equal(requests[1].body.challengeId, challengeId);
     } finally {
         chatDB.saveSetting = originalSaveSetting;
@@ -323,6 +323,7 @@ test('username accounts use identity-backed deferred redemption sync', async () 
 });
 
 test('username registration uploads no recovery material', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
     const values = new Map();
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } });
@@ -497,7 +498,8 @@ test('old SSO setup sessions refresh OAuth before creating an email-labeled pass
     }), false);
 });
 
-test('account settings retain the account-bound OAuth identity label', async () => {
+test('account settings retain the account-bound OAuth identity label', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const originalSaveSetting = chatDB.saveSetting;
     const originalState = { ...accountService.state };
     let saved = null;
@@ -520,7 +522,8 @@ test('account settings retain the account-bound OAuth identity label', async () 
     }
 });
 
-test('account settings retain a pseudonymous username beside the opaque account ID', async () => {
+test('account settings retain a pseudonymous username beside the opaque account ID', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const originalSaveSetting = chatDB.saveSetting;
     const originalState = { ...accountService.state };
     let saved = null;

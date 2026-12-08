@@ -68,7 +68,8 @@ test('Google can switch from a remembered username account without inheriting it
     assert.equal(service.state.oauthSetupRequired,true);
     assert.equal(service.cryptoKey,null);
     assert.ok(oldKey.every(n=>n===0));
-    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY),false);
+    assert.equal(saved.get('account-settings').accountId, A);
+    assert.ok(saved.get(ACCOUNT_LOGIN_PENDING_KEY).attemptId);
     assert.ok(calls.some(c=>c[0]==='snapshot' && c[1]===A));
     assert.ok(calls.findIndex(c=>c[0]==='commit') > calls.findIndex(c=>c[0]==='fetch'));
 });
@@ -145,4 +146,152 @@ test('a stale OAuth completion does not clear a newer operation busy state', asy
     assert.equal(await service.authenticateWithOAuth('google',{completionToken:token}),null);
     assert.equal(service.state.busy,true);
     assert.equal(service.state.action,'google_login');
+});
+
+test('cancel the provider passkey, then create a new username in the same browser', async t => {
+    const { service, saved, mock } = fixture(t);
+    saved.clear();
+    service.resetSavedAccountState();
+    service.state.passkeySupported = true;
+    service.pendingAccountGeneration = 0;
+    delete service.persistSettings;
+    window.PublicKeyCredential = class {};
+    const storage = new Map();
+    mock(globalThis, 'sessionStorage', {
+        getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
+        removeItem: key => storage.delete(key)
+    });
+    const newId = '3333333333333333';
+    let signedOut = false;
+    let registered = false;
+    mock(sessionService, 'signOut', async () => { signedOut = true; });
+    mock(sessionService, 'doesSessionExist', async () => registered);
+    const credential = { id: 'bmV3', rawId: new Uint8Array([1]), type: 'public-key',
+        response: { clientDataJSON: new Uint8Array([2]), attestationObject: new Uint8Array([3]) },
+        getClientExtensionResults: () => ({ prf: { results: { first: new Uint8Array(32) } } }) };
+    mock(navigator, 'credentials', { create: async ({publicKey}) => {
+        if (publicKey.user.name === 'member@example.test') throw new DOMException('Dismissed', 'NotAllowedError');
+        assert.equal(publicKey.user.name, 'tom12');
+        return credential;
+    } });
+    assert.equal((await service.authenticateWithOAuth('google', {completionToken: token})).status, 'keyring_setup');
+    assert.equal(saved.has('account-settings'), false);
+    assert.equal(await service.setupOAuthKeyring(), false);
+    assert.equal(signedOut, true);
+    assert.equal(service.state.accountId, null);
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+    mock(sessionService, 'fetch', async (url, options) => {
+        const body = JSON.parse(options.body);
+        assert.equal(body.username, 'tom12');
+        if (url.endsWith('/auth/challenge')) return Response.json({code:'AUTHENTICATION_FAILED'}, {status:401});
+        if (url.endsWith('/auth/init')) return Response.json({accountId:newId, username:'tom12', challenge:'dGVzdA'});
+        assert.ok(url.endsWith('/auth/register'));
+        assert.equal(body.accountId, newId);
+        registered = true;
+        return Response.json({success:true});
+    });
+    assert.deepEqual(await service.prepareUsernameContinuation('tom12'), {kind:'register'});
+    assert.equal(await service.registerPasskeyForPreparedAccount(), true);
+    assert.equal(await service.completeAccountRegistration(), true);
+    assert.ok(registered);
+    assert.equal(saved.get('account-settings').accountId, newId);
+    assert.equal(saved.get('account-key-bundle-v1').accountId, newId);
+});
+
+test('cancelling a different provider account restores the previously saved username locked', async t => {
+    const {service, saved, mock} = fixture(t);
+    mock(sessionService, 'signOut', async () => {});
+    await service.authenticateWithOAuth('google', {completionToken:token});
+    assert.ok(await service.cancelBrowserOAuthAttempt());
+    assert.equal(saved.get('account-settings').accountId, A);
+    assert.equal(service.state.username, 'olduser');
+    assert.equal(service.state.sessionVerified, false);
+    assert.equal(service.getSyncKeyMaterial(), null);
+});
+
+test('a newer tab owns the session when its attempt replaces the cancelled one', async t => {
+    const {service, saved, mock} = fixture(t);
+    await service.authenticateWithOAuth('google', {completionToken:token});
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, {provider:'google', attemptId:'another-attempt'});
+    mock(sessionService, 'signOut', () => assert.fail('must not revoke the newer session'));
+    assert.equal(await service.cancelBrowserOAuthAttempt(), false);
+    assert.equal(saved.get(ACCOUNT_LOGIN_PENDING_KEY).attemptId, 'another-attempt');
+});
+
+test('a confirmed provider passkey commits the account and key bundle together', async t => {
+    const {service, saved} = fixture(t);
+    await service.authenticateWithOAuth('google', {completionToken:token});
+    assert.ok(await service.persistMasterKey(new Uint8Array(32), B, {authenticated:true}));
+    assert.equal(saved.get('account-settings').accountId, B);
+    assert.equal(saved.get('account-key-bundle-v1').accountId, B);
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+    assert.equal(await service.cancelBrowserOAuthAttempt(), false);
+});
+
+test('a previous build’s unfinished first-passkey record allows registration, while a saved key protects it', async t => {
+    const {service, saved, mock} = fixture(t);
+    const identity = {accountId:A, googleLinked:true, encryptionMode:'PRF_PENDING'};
+    service.restoreSavedIdentity(identity);
+    service.cryptoKey = null;
+    saved.set('account-settings', identity);
+    mock(sessionService, 'signOut', async () => {});
+    mock(sessionService, 'fetch', async () => Response.json({code:'AUTHENTICATION_FAILED'}, {status:401}));
+    assert.deepEqual(await service.prepareUsernameContinuation('tom12', {lookupOnly:true}), {kind:'register'});
+    assert.equal(saved.get('account-settings').accountId, A);
+    assert.ok(saved.get('account-key-bundle-v1'));
+    saved.delete('account-key-bundle-v1');
+    assert.deepEqual(await service.prepareUsernameContinuation('tom12', {lookupOnly:true}), {kind:'register'});
+    assert.equal(saved.has('account-settings'), false);
+});
+
+test('a stale tab cannot overwrite settings or install a key during a different OAuth attempt', async t => {
+    const {service, saved} = fixture(t);
+    const stale = Object.create(Object.getPrototypeOf(service));
+    stale.state = {...service.state};
+    await service.authenticateWithOAuth('google', {completionToken:token});
+    const pending = saved.get(ACCOUNT_LOGIN_PENDING_KEY);
+    await assert.rejects(stale.persistSettings(), /Account changed/);
+    assert.equal(await stale.persistMasterKey(new Uint8Array(32), A, {authenticated:true}), false);
+    assert.equal(saved.get(ACCOUNT_LOGIN_PENDING_KEY), pending);
+    assert.equal(saved.has('account-key-bundle-v1'), false);
+    assert.equal(saved.get('account-settings').username, 'olduser');
+});
+
+test('an offline cancellation keeps ownership so a later username attempt can finish sign-out', async t => {
+    const {service, saved, mock} = fixture(t);
+    saved.clear();
+    service.resetSavedAccountState();
+    await service.authenticateWithOAuth('google', {completionToken:token});
+    const marker = saved.get(ACCOUNT_LOGIN_PENDING_KEY);
+    mock(sessionService, 'signOut', async () => { throw new Error('offline'); });
+    assert.equal(await service.cancelBrowserOAuthAttempt(), false);
+    assert.equal(service.pendingBrowserOAuth.id, marker.attemptId);
+    assert.equal(saved.get(ACCOUNT_LOGIN_PENDING_KEY), marker);
+    mock(sessionService, 'signOut', async () => {});
+    mock(sessionService, 'fetch', async () => Response.json({code:'AUTHENTICATION_FAILED'}, {status:401}));
+    assert.deepEqual(await service.prepareUsernameContinuation('tom12', {lookupOnly:true}), {kind:'register'});
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+    assert.equal(service.pendingBrowserOAuth, null);
+});
+
+test('untracked OAuth attempts from previous builds can be replaced only at registration with no saved identity', async t => {
+    const {service, saved, mock} = fixture(t);
+    const marker = {provider:'google', attemptId:'prior-build'};
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, marker);
+    let signOuts = 0;
+    mock(sessionService, 'signOut', async () => { signOuts++; });
+    await service.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(signOuts, 0);
+    saved.clear();
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, marker);
+    await service.recoverAbandonedOAuthLocked();
+    assert.equal(signOuts, 0);
+    await service.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(signOuts, 1);
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, {provider:'google'});
+    await service.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(signOuts, 1);
+    assert.deepEqual(saved.get(ACCOUNT_LOGIN_PENDING_KEY), {provider:'google'});
 });

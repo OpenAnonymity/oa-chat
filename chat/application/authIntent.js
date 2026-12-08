@@ -1,3 +1,5 @@
+import { normalizeUsername } from '../domain/username.js';
+
 const GOOGLE_AUTH_INTENT = 'google';
 const USERNAME_AUTH_INTENT = 'username';
 // Not a sign-in: the landing page's zkAPI entry. The chat opens in zkAPI
@@ -8,10 +10,6 @@ const AUTHENTICATION_INTENTS = new Set([
     USERNAME_AUTH_INTENT,
     ZKAPI_INTENT
 ]);
-
-function normalizeUsername(value) {
-    return String(value || '').normalize('NFKC').trim().toLowerCase();
-}
 
 export function getAuthenticationIntent(locationImpl = globalThis.location) {
     const params = new URLSearchParams(locationImpl?.search || '');
@@ -130,7 +128,7 @@ export async function routeAuthenticationIntent({
         }
     }
 
-    let account = accountService.getState();
+    const account = accountService.getState();
     const hasExplicitIdentity = intent === GOOGLE_AUTH_INTENT || !!username;
     const matchesIntent = accountMatchesAuthenticationIntent(account, intent, username);
     if (
@@ -145,13 +143,8 @@ export async function routeAuthenticationIntent({
 
     const clearPreviousAccount = account?.accountId && hasExplicitIdentity && !matchesIntent;
     if (completionToken && accountModal?.openForOAuthCompletion) {
-        // The waiting surface must own the entire transition: clearing an old
-        // account notifies subscribers and can otherwise expose the login form.
-        accountModal.openForOAuthCompletion(intent, completionToken, null, {
-            beforeComplete: clearPreviousAccount
-                ? () => accountService.clearLocalAccount()
-                : null
-        });
+        // The exchange preserves the remembered identity until the new passkey succeeds.
+        accountModal.openForOAuthCompletion(intent, completionToken);
         return Object.freeze({ handled: true, action: 'complete' });
     }
 
@@ -171,9 +164,9 @@ export async function routeAuthenticationIntent({
         });
     }
 
-    if (clearPreviousAccount) {
-        await accountService.clearLocalAccount();
-        account = accountService.getState();
+    if (clearPreviousAccount && accountModal?.openForUsername) {
+        accountModal.openForUsername('');
+        return Object.freeze({ handled: true, action: 'sign-in' });
     }
 
     // Arriving from Continue with Google (the popup finished it): a new
