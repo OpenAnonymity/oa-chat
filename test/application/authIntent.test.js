@@ -154,7 +154,7 @@ test('remembered unlocked Google account enters chat without opening Account', a
     assert.equal(harness.replacements.length, 1);
 });
 
-test('Google intent signs out a remembered username account before opening sign-in', async () => {
+test('Google intent opens the sign-in chooser while preserving a remembered username account', async () => {
     const harness = createHarness({
         accountId: 'username-account',
         username: 'winter-owl',
@@ -166,9 +166,9 @@ test('Google intent signs out a remembered username account before opening sign-
     harness.releaseBootstrap();
 
     assert.deepEqual(await routing, { handled: true, action: 'sign-in' });
-    assert.equal(harness.clears, 1);
-    assert.equal(harness.opens, 1);
-    assert.deepEqual(harness.usernameOpens, []);
+    assert.equal(harness.clears, 0);
+    assert.equal(harness.opens, 0);
+    assert.deepEqual(harness.usernameOpens, ['']);
 });
 
 test('signed-out authentication intent opens only the Google sign-in surface', async () => {
@@ -330,7 +330,7 @@ test('signed-out Google intent with a completion token finishes the session inst
     assert.match(harness.replacements[0][2], /^\/chat\/$/);
 });
 
-test('a completion token still signs out a remembered username account first', async () => {
+test('a completion token leaves the remembered username in place until passkey confirmation', async () => {
     const harness = createHarness({
         accountId: 'username-account',
         username: 'winter-owl',
@@ -342,7 +342,7 @@ test('a completion token still signs out a remembered username account first', a
     harness.releaseBootstrap();
 
     assert.deepEqual(await routing, { handled: true, action: 'complete' });
-    assert.equal(harness.clears, 1);
+    assert.equal(harness.clears, 0);
     assert.equal(harness.opens, 0);
     assert.deepEqual(harness.completions, [['google', COMPLETION_TOKEN]]);
 });

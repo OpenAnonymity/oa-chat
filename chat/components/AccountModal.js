@@ -690,7 +690,12 @@ class AccountModal {
         this.waitingCaptionShown = false;
         this.usernameIntroPending = false;
         this.oauthIntroPending = false;
-        if (!afterAuthentication) this.accountService.abortPasskeyCeremony?.();
+        if (!afterAuthentication) {
+            this.accountService.abortPasskeyCeremony?.();
+            void this.accountService.cancelBrowserOAuthAttempt?.().catch(() => {
+                this.accountService.setError('Could not cancel sign-in. Please try again.');
+            });
+        }
         this.dropHeldRegistration();
         hideSurface(this.overlay, { clear: true });
         this.clearAnimationTimeouts();
@@ -1052,8 +1057,7 @@ class AccountModal {
 
     async handleCancelCreation() {
         if (this.creationStep.startsWith('oauth_') || this.accountState?.oauthSetupRequired) {
-            this.accountService.cancelPendingOAuthAccount();
-            await this.accountService.clearLocalAccount();
+            await this.accountService.cancelBrowserOAuthAttempt?.();
         }
         this.accountService.cancelPendingAccount();
         this.resetCreationFlow();
@@ -1062,8 +1066,7 @@ class AccountModal {
 
     async handleStartOver() {
         if (this.accountState?.oauthSetupRequired) {
-            this.accountService.cancelPendingOAuthAccount();
-            await this.accountService.clearLocalAccount();
+            await this.accountService.cancelBrowserOAuthAttempt?.();
         }
         this.accountService.cancelPendingAccount();
         this.resetCreationFlow();
@@ -2167,6 +2170,7 @@ class AccountModal {
         const upgradeReady = state.action === 'google_key_migration_ready';
         const returningGoogle = Boolean(state.oauthKeyringRequired && !state.oauthSetupRequired &&
             !state.oauthRecoveryRequired && !state.oauthLegacyPasskeyRequired);
+        const provisional = Boolean(this.accountService?.pendingBrowserOAuth);
         const showLogout = Boolean(state.oauthRecoveryRequired || state.oauthSetupRequired);
         // Paint the caption from the first setup frame, without flashing the
         // Create button before maybeAutoPromptPasskey schedules the ceremony.
@@ -2187,8 +2191,8 @@ class AccountModal {
             error: state.error ? String(state.error) : '',
             showPrelaunchRecovery: Boolean(returningGoogle && !state.busy && !upgradeReady &&
                 this.accountService?.canUsePrelaunchPasskey?.()),
-            secondaryId: showLogout ? 'account-clear-btn' : '',
-            secondaryLabel: showLogout ? 'Log out' : ''
+            secondaryId: provisional ? 'account-cancel-oauth-btn' : showLogout ? 'account-clear-btn' : '',
+            secondaryLabel: provisional ? 'Cancel' : showLogout ? 'Log out' : ''
         });
     }
 
@@ -2501,6 +2505,9 @@ class AccountModal {
         if (connectGoogleBtn) {
             connectGoogleBtn.onclick = () => this.handleConnectOAuth('google');
         }
+
+        const cancelOAuthBtn = document.getElementById('account-cancel-oauth-btn');
+        if (cancelOAuthBtn) cancelOAuthBtn.onclick = () => this.accountService.cancelBrowserOAuthAttempt();
 
         const cancelCreationBtn = document.getElementById('cancel-creation-btn');
         if (cancelCreationBtn) cancelCreationBtn.onclick = () => this.handleCancelCreation();

@@ -1,3 +1,4 @@
+import { chatDB } from '../../chat/db.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -99,7 +100,8 @@ test('a reservation survives a reload for the same name, and only for that name'
     assert.equal(accountService.resumeHeldRegistration('winter-owl'), null);
 }));
 
-test('an account the server made without a session is an error, not "created"', () => withService(async storage => {
+test('an account the server made without a session is an error, not "created"', t => withService(async storage => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     sessionService.fetch = async () => new Response(JSON.stringify(initData), { status: 200 });
     await accountService.prepareAccount('winter-owl');
     const pending = accountService.pendingAccount;

@@ -104,6 +104,7 @@ test('offline registration retries the exact credential and preserves the userna
     });
     replace(sessionService, 'doesSessionExist', async () => true);
     replace(accountService, 'initializeSync', async () => { accountService.state.accountScopeReady = true; return true; });
+    replace(chatDB, 'getSetting', async () => null);
     replace(chatDB, 'saveSetting', async () => {});
     replace(chatDB, 'updateSettings', async () => {});
     accountService.state.passkeySupported = true;

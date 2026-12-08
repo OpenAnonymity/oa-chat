@@ -203,3 +203,8 @@ While restoring, the existing account loading surface hides the old identity and
 closes on success. Sending is blocked until the account is verified, unlocked,
 and its scope and initial ticket sync are ready. Only event type and account ID
 are broadcast locally; keys, tickets, chats and prompts are not broadcast.
+
+A browser OAuth exchange for a different identity keeps the existing account settings
+until passkey confirmation. A random attempt token guards shared-cookie operations.
+The confirmed account and its non-extractable keys are installed together. Canceling
+returns to the saved identity, or to an empty registration form on a fresh browser.

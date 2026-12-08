@@ -79,7 +79,8 @@ function fakeSessionStorage() {
     return { getItem: k => values.has(k) ? values.get(k) : null, setItem: (k, v) => values.set(k, String(v)), removeItem: k => values.delete(k) };
 }
 
-test('reload during registration selects login without replacing the registered passkey', async () => {
+test('reload during registration selects login without replacing the registered passkey', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const server = fakeServer();
     const auth = fakeAuthenticator();
     Object.defineProperty(globalThis, 'sessionStorage', { value: fakeSessionStorage(), configurable: true, writable: true });

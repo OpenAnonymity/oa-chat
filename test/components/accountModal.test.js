@@ -1694,28 +1694,21 @@ test('a landing-page Google hand-off draws only the spinner while the session is
     assert.deepEqual(closed, { afterAuthentication: true });
 });
 
-test('Google completion keeps the waiting surface throughout slow previous-account cleanup', async () => {
+test('Google completion keeps the waiting surface while a different identity authenticates', async () => {
     const originalDocument = globalThis.document;
     globalThis.document = { getElementById: () => null };
-    let state = {
+    const state = {
         accountId: 'old-username-account', username: 'winter-owl',
         sessionVerified: true, status: 'unlocked', authBootstrapComplete: true
     };
-    let notify;
     let finish;
     const completion = new Promise(resolve => { finish = resolve; });
-    let releaseCleanup;
-    const cleanup = new Promise(resolve => { releaseCleanup = resolve; });
     const calls = [];
     const service = {
         getState: () => state,
-        subscribe(listener) { notify = listener; return () => {}; },
+        subscribe() { return () => {}; },
         async waitForAuthBootstrap() {},
-        async clearLocalAccount() {
-            state = { accountId: null, sessionVerified: false, status: 'none', authBootstrapComplete: true };
-            notify(state);
-            await cleanup;
-        },
+        clearLocalAccount() { assert.fail('preserve the remembered identity during handoff'); },
         authenticateWithOAuth(provider, options) {
             calls.push([provider, options]);
             return completion;
@@ -1740,15 +1733,9 @@ test('Google completion keeps the waiting surface throughout slow previous-accou
             historyImpl: { replaceState() {} }
         });
         assert.equal(result.action, 'complete');
-        assert.equal(opens, 1, 'open the waiting dialog before clearing the old account');
-        assert.deepEqual(calls, [], 'the previous account must be cleared before completion');
+        assert.equal(opens, 1);
         assert.ok(frames.length > 0 && frames.every(frame => frame === 'signing-in'));
         assert.equal(modal.oauthHandoffPending, true);
-        await modal.openForOAuthCompletion('google', token);
-        assert.equal(calls.length, 0, 'a duplicate cannot bypass account cleanup');
-        releaseCleanup();
-        await cleanup;
-        await Promise.resolve();
         assert.deepEqual(calls, [['google', { completionToken: token }]]);
         await modal.openForOAuthCompletion('google', token);
         assert.equal(calls.length, 1, 'do not consume a single-use completion twice');
@@ -1758,7 +1745,6 @@ test('Google completion keeps the waiting surface throughout slow previous-accou
         assert.equal(passkeys, 1, 'continue to encryption unlock without another Google sign-in');
         assert.equal(modal.oauthHandoffPending, false);
     } finally {
-        releaseCleanup();
         finish(null);
         globalThis.document = originalDocument;
     }

@@ -9704,3 +9704,11 @@ Apple identity and the encrypted wallet are separate steps. The account service 
 the authenticated account ID to select the wallet, even if an Apple account is
 already open in the browser. An Apple account can lack email. Its OA account ID
 provides a local passkey label in that case. Google keeps its existing email checks.
+
+## 2026-12-08 · Canceling browser sign-in
+
+Google and Apple handoffs keep a new identity provisional until its passkey succeeds.
+Dismissing the passkey or canceling the dialog releases that attempt. A previously
+saved identity stays on the device and requires authentication again after a switch.
+The regression in `test/services/googleAccountSwitch.test.js` cancels at the native
+credential boundary and completes a new username registration in the same session.

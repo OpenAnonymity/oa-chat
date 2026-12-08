@@ -1,3 +1,4 @@
+import { chatDB } from '../../chat/db.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import accountService, { ACCOUNT_LOGIN_COMPLETE_EVENT } from '../../chat/services/accountService.js';
@@ -47,6 +48,7 @@ test('Google key unlock announces completion after persistence and scope initial
 });
 
 test('a new username account announces completion after its wallet scope is ready', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
     const storage = new Map();
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } });

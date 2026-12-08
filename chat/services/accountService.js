@@ -738,6 +738,20 @@ function savedAccountMismatchError(state = {}) {
 const HELD_REGISTRATION_STORAGE_KEY = 'oa-held-username-registration-v1';
 export const HELD_REGISTRATION_MS = 55000;
 
+// Only the random ownership token survives a same-tab reload. The database
+// remains authoritative when another window has started or finished sign-in.
+const OAUTH_ATTEMPT_STORAGE_KEY = 'oa-provisional-oauth';
+function readOAuthAttemptId() {
+    try { return globalThis.sessionStorage?.getItem(OAUTH_ATTEMPT_STORAGE_KEY); }
+    catch { return null; }
+}
+function storeOAuthAttemptId(id) {
+    try {
+        if (id) globalThis.sessionStorage?.setItem(OAUTH_ATTEMPT_STORAGE_KEY, id);
+        else globalThis.sessionStorage?.removeItem(OAUTH_ATTEMPT_STORAGE_KEY);
+    } catch { /* an in-page cancellation still owns its in-memory token */ }
+}
+
 function readHeldRegistration() {
     try {
         const saved = JSON.parse(globalThis.sessionStorage?.getItem(HELD_REGISTRATION_STORAGE_KEY) || 'null');
@@ -1178,10 +1192,15 @@ class AccountService {
         authenticated = false
     ) {
         return withAccountDataLock(async () => {
-            if (!authenticated && await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY)) return false;
+            const pending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+            if (!authenticated && pending) return false;
+            const attempt = this.pendingBrowserOAuth;
+            const completingOAuth = authenticated && attempt?.accountId === accountId &&
+                pending?.attemptId === attempt.id;
+            if ((attempt || pending?.attemptId) && !completingOAuth) return false;
             const settings = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
             if (
-                normalizeAccountId(settings?.accountId) !==
+                !completingOAuth && normalizeAccountId(settings?.accountId) !==
                 normalizeAccountId(accountId)
             ) {
                 throw new Error(
@@ -1190,7 +1209,7 @@ class AccountService {
             }
             if (isCurrent && !isCurrent()) return false;
             await chatDB.updateSettings(
-                [{
+                [...(completingOAuth ? [{ key: ACCOUNT_SETTINGS_KEY, value: this.accountSettingsPayload() }] : []), {
                     key: ACCOUNT_KEY_BUNDLE,
                     value: {
                         accountId: normalizeAccountId(accountId),
@@ -1208,6 +1227,10 @@ class AccountService {
                     ACCOUNT_LOGIN_PENDING_KEY
                 ]
             );
+            if (completingOAuth) {
+                this.pendingBrowserOAuth = null;
+                storeOAuthAttemptId(null);
+            }
             return true;
         });
     }
@@ -1489,6 +1512,23 @@ class AccountService {
         });
     }
 
+    restoreSavedIdentity(settings) {
+        this.localAccountContinuity = true;
+        this.state.accountId = settings.accountId;
+        this.state.username = settings.username || null;
+        this.state.credentialId = settings.credentialId || null;
+        this.state.encryptionCredentialId =
+            settings.encryptionCredentialId || null;
+        this.state.encryptionMode = inferPersistedEncryptionMode(settings);
+        this.state.recoveryConfirmed = !!settings.recoveryConfirmed;
+        this.state.googleLinked = !!settings.googleLinked;
+        this.state.appleLinked = !!settings.appleLinked;
+        this.state.oauthProvider = settings.lastOAuthProvider || null;
+        this.state.oauthEmail = typeof settings.oauthEmail === 'string'
+            ? settings.oauthEmail.trim() || null
+            : null;
+    }
+
     async init() {
         if (this.state.isReady) return;
         this.listenForSignOutElsewhere();
@@ -1502,25 +1542,17 @@ class AccountService {
             if (!chatDB.db && typeof chatDB.init === 'function') {
                 await chatDB.init();
             }
+            const abandonedId = readOAuthAttemptId();
+            if (abandonedId && !this.pendingBrowserOAuth) {
+                this.pendingBrowserOAuth = { id: abandonedId };
+                await this.cancelBrowserOAuthAttempt();
+            }
             await this.releasePreviousVersionAccountIfNeeded();
             // Load account settings (accountId, credentialId, etc.)
             const settings = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY).catch(() => null);
             if (settings?.accountId) {
-                this.localAccountContinuity = true;
-                this.state.accountId = settings.accountId;
-                this.state.username = settings.username || null;
+                this.restoreSavedIdentity(settings);
                 syncService.setLocalAccountScope(settings.accountId);
-                this.state.credentialId = settings.credentialId || null;
-                this.state.encryptionCredentialId =
-                    settings.encryptionCredentialId || null;
-                this.state.encryptionMode = inferPersistedEncryptionMode(settings);
-                this.state.recoveryConfirmed = !!settings.recoveryConfirmed;
-                this.state.googleLinked = !!settings.googleLinked;
-                this.state.appleLinked = !!settings.appleLinked;
-                this.state.oauthProvider = settings.lastOAuthProvider || null;
-                this.state.oauthEmail = typeof settings.oauthEmail === 'string'
-                    ? settings.oauthEmail.trim() || null
-                    : null;
 
                 // Try to restore session from persisted CryptoKey.
                 const loginPending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
@@ -1755,10 +1787,13 @@ class AccountService {
 
     async persistSettings({ onlyIfCurrent = false } = {}) {
         if (!chatDB) return;
+        if (this.pendingBrowserOAuth) return;
         const payload = this.accountSettingsPayload();
         await withAccountDataLock(async () => {
             if (onlyIfCurrent) {
                 await syncService.assertAccountBinding(payload.accountId);
+            } else if ((await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY))?.attemptId) {
+                throw new Error('Account changed in another window. Sign in to continue.');
             }
             await chatDB.saveSetting(ACCOUNT_SETTINGS_KEY, payload);
         });
@@ -1903,6 +1938,9 @@ class AccountService {
         const username = validateUsername(usernameInput);
         // A saved partition must be unlocked or explicitly forgotten, never
         // replaced by a new reservation just because the user edited the name.
+        if (this.pendingBrowserOAuth && !await this.cancelBrowserOAuthAttempt()) {
+            throw new Error(this.state.error || 'Account changed. Reopen sign-in and try again.');
+        }
         const savedAccount = Boolean(this.state.accountId || this.localAccountContinuity);
         if (savedAccount && this.state.username === username) return { kind: 'login' };
         try {
@@ -1918,7 +1956,7 @@ class AccountService {
             // Retry the exact credential/wrapper after an ambiguous finish.
             // Never create a second credential for this user handle.
             try {
-                await fetchJson('/auth/register', held.registerRequest);
+                await this.submitUsernameRegistration(held.registerRequest);
             } catch (error) {
                 if (isAmbiguousAccountFailure(error)) throw error;
                 // A concurrent/lost successful finish can reject its replay.
@@ -1936,7 +1974,7 @@ class AccountService {
             writeHeldRegistration(null);
             return { kind: 'login' };
         }
-        if (savedAccount) {
+        if (savedAccount && !await this.discardUnfinishedLegacyOAuth()) {
             // A new name on a browser that remembers another account: say so,
             // and offer the way out (Forget), instead of a login for a name
             // that does not exist ("Authentication failed", forever).
@@ -1954,6 +1992,14 @@ class AccountService {
             }
             throw error;
         }
+    }
+
+    async submitUsernameRegistration(request, assertCurrent = () => {}) {
+        return withAccountDataLock(async () => {
+            await syncService.assertAccountBinding(request.accountId);
+            assertCurrent();
+            return fetchJson('/auth/register', request);
+        });
     }
 
     /** Prepare a new account ID, challenge, and locally generated master key. */
@@ -2202,7 +2248,11 @@ class AccountService {
                 throw new Error('Allow this site to save account setup, then try again.');
             }
         }
-        await fetchJson('/auth/register', registerRequest);
+        if (username) {
+            await this.submitUsernameRegistration(registerRequest, assertCurrent);
+        } else {
+            await fetchJson('/auth/register', registerRequest);
+        }
         if (username) writeHeldRegistration(null);
         assertCurrent();
         const sessionVerified = await sessionService.doesSessionExist();
@@ -2234,7 +2284,9 @@ class AccountService {
 
         await this.persistSettings();
         // Persist only after account settings bind the bundle to this account.
-        await this.persistMasterKey(masterKey, this.state.accountId, { authenticated: true });
+        if (await this.persistMasterKey(masterKey, this.state.accountId, { authenticated: true }) === false) {
+            throw new Error('Account changed in another window. Sign in to continue.');
+        }
         this.updateStatus();
         this.notify();
 
@@ -2499,11 +2551,19 @@ class AccountService {
                 googleLinked: provider === 'google', appleLinked: provider === 'apple', lastOAuthProvider: provider, oauthEmail: session.email || null,
                 updatedAt: Date.now()
             };
-            await chatDB.updateSettings([{ key: ACCOUNT_SETTINGS_KEY, value: settings }], [
-                ACCOUNT_LOGIN_PENDING_KEY,
-                ...(!sameAccount ? [ACCOUNT_KEY_BUNDLE, ACCOUNT_MASTER_CRYPTO_KEY,
-                    ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY, ACCOUNT_SYNC_ID_KEY] : [])
-            ]);
+            // Keep a new browser identity provisional until its passkey unlocks.
+            // The durable marker fences shared-cookie users, including after reload.
+            const attempt = sameAccount ? null : { id: crypto.randomUUID(), accountId };
+            storeOAuthAttemptId(attempt?.id);
+            if (attempt) {
+                await chatDB.updateSettings([{
+                    key: ACCOUNT_LOGIN_PENDING_KEY, value: { provider, attemptId: attempt.id }
+                }], [ACCOUNT_KEY_BUNDLE, ACCOUNT_MASTER_CRYPTO_KEY,
+                    ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY, ACCOUNT_SYNC_ID_KEY]);
+            } else {
+                await chatDB.updateSettings([{ key: ACCOUNT_SETTINGS_KEY, value: settings }], [ACCOUNT_LOGIN_PENDING_KEY]);
+            }
+            this.pendingBrowserOAuth = attempt;
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
             if (this.state.accountId !== accountId) {
                 this.masterKey?.fill(0);
@@ -2520,6 +2580,75 @@ class AccountService {
             this.state.credentialId = settings.credentialId;
             this.state.encryptionCredentialId = settings.encryptionCredentialId;
             return session;
+        });
+    }
+
+    /** Older builds saved a PRF_PENDING identity before its first passkey.
+     * Release it only on explicit registration and with no evidence of use. */
+    async discardUnfinishedLegacyOAuth() {
+        const accountId = this.state.accountId;
+        if (!accountId || this.state.encryptionMode !== 'PRF_PENDING' || this.cryptoKey) return false;
+        const attempt = await withAccountDataLock(async () => {
+            const saved = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
+            if (this.state.accountId !== accountId || saved?.accountId !== accountId ||
+                saved.encryptionMode !== 'PRF_PENDING' || !(saved.googleLinked || saved.appleLinked) ||
+                saved.username || saved.credentialId || saved.encryptionCredentialId ||
+                saved.recoveryConfirmed) return null;
+            const evidence = await Promise.all([ACCOUNT_LOGIN_PENDING_KEY, ACCOUNT_KEY_BUNDLE,
+                ACCOUNT_MASTER_CRYPTO_KEY, ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY,
+                ACCOUNT_SYNC_ID_KEY, SYNC_ACCOUNT_SCOPE_SETTING].map(key => chatDB.getSetting(key)));
+            if (evidence.some(Boolean)) return null;
+            const attempt = { id: crypto.randomUUID(), accountId };
+            storeOAuthAttemptId(attempt.id);
+            await chatDB.updateSettings([{ key: ACCOUNT_LOGIN_PENDING_KEY,
+                value: { attemptId: attempt.id } }], [ACCOUNT_SETTINGS_KEY]);
+            this.pendingBrowserOAuth = attempt;
+            return attempt;
+        });
+        return attempt ? this.cancelBrowserOAuthAttempt(attempt) : false;
+    }
+
+    async assertOAuthAttemptBinding(accountId, attempt) {
+        if (attempt) {
+            const pending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+            if (this.pendingBrowserOAuth !== attempt || attempt.accountId !== accountId ||
+                pending?.attemptId !== attempt.id) throw new Error('Account changed while signing in. Please try again.');
+        } else {
+            await syncService.assertAccountBinding(accountId);
+        }
+    }
+
+    /** Abandon only this tab's unfinished exchange, even if another tab signed in meanwhile. */
+    async cancelBrowserOAuthAttempt(attempt = this.pendingBrowserOAuth) {
+        if (!attempt) return false;
+        return withAccountDataLock(async () => {
+            if (this.pendingBrowserOAuth !== attempt) return false;
+            const pending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+            if (pending?.attemptId !== attempt.id) {
+                this.pendingBrowserOAuth = null;
+                storeOAuthAttemptId(null);
+                return false;
+            }
+            const saved = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
+            this.abortPasskeyCeremony();
+            // If revocation fails, keep the marker. No cached keys may be
+            // restored against a cookie whose identity is uncertain.
+            try {
+                await sessionService.signOut();
+            } catch {
+                this.setState({ busy: false, action: null,
+                    error: 'Could not end the previous sign-in. Check your connection and try again.' });
+                return false;
+            }
+            await chatDB.updateSettings([], [ACCOUNT_LOGIN_PENDING_KEY]);
+            this.pendingBrowserOAuth = null;
+            storeOAuthAttemptId(null);
+            this.lock({ accountChanged: true });
+            this.resetSavedAccountState();
+            if (saved?.accountId) this.restoreSavedIdentity(saved);
+            syncService.setLocalAccountScope(saved?.accountId || null);
+            this.setState({ busy: false, action: null, error: null, accountHandoffPending: false });
+            return true;
         });
     }
 
@@ -3015,14 +3144,26 @@ class AccountService {
             action: `${this.state.oauthProvider || 'oauth'}_key_setup`,
             error: null
         });
+        const attempt = this.pendingBrowserOAuth;
+        const accountId = this.state.accountId;
+        const ceremony = new AbortController();
+        this.passkeyCeremony = ceremony;
+        const operation = {};
+        this.oauthSetupOperation = operation;
         const masterKey = crypto.getRandomValues(new Uint8Array(32));
         try {
             const wrapper = await createEncryptionKeyWrapper(
                 masterKey,
                 this.encryptionPasskeyLabel(),
-                this.keyringWrappers.map(item => item.credentialId)
+                this.keyringWrappers.map(item => item.credentialId), { signal: ceremony.signal }
             );
-            await fetchJson('/auth/keyring', wrapper);
+            if (ceremony.signal.aborted) return false;
+            await withAccountDataLock(async () => {
+                await this.assertOAuthAttemptBinding(accountId, attempt);
+                if (ceremony.signal.aborted) return;
+                await fetchJson('/auth/keyring', wrapper);
+            });
+            if (ceremony.signal.aborted) return false;
             this.keyringWrappers = [...this.keyringWrappers, wrapper];
             const unlocked = await this.finishOAuthKeyUnlock(masterKey, wrapper.credentialId, {
                 newAccount: true
@@ -3030,7 +3171,11 @@ class AccountService {
             if (!unlocked) return false;
             return true;
         } catch (error) {
-            masterKey.fill(0);
+            if (ceremony.signal.aborted) return false;
+            if (attempt && ['NotAllowedError', 'AbortError'].includes(error?.name)) {
+                await this.cancelBrowserOAuthAttempt(attempt);
+                return false;
+            }
             if (error?.status === 409) {
                 try {
                     const keyring = await this.fetchOAuthKeyring();
@@ -3054,6 +3199,15 @@ class AccountService {
                 error: toFriendlyError(error)
             });
             return false;
+        } finally {
+            masterKey.fill(0);
+            if (this.passkeyCeremony === ceremony) this.passkeyCeremony = null;
+            if (this.oauthSetupOperation === operation) {
+                this.oauthSetupOperation = null;
+                if (ceremony.signal.aborted && this.state.action?.endsWith('_key_setup')) {
+                    this.setState({ busy: false, action: null });
+                }
+            }
         }
     }
 
@@ -3108,9 +3262,10 @@ class AccountService {
         const assertCurrent = () => {
             if (!isCurrent()) throw new Error('Account changed while saving the passkey. Please sign in again.');
         };
+        const attempt = this.pendingBrowserOAuth;
         const locked = handler => withAccountDataLock(async () => {
             assertCurrent();
-            await syncService.assertAccountBinding(expectedAccountId);
+            await this.assertOAuthAttemptBinding(expectedAccountId, attempt);
             assertCurrent();
             return handler();
         });
@@ -3167,6 +3322,7 @@ class AccountService {
         if (usePrelaunchPasskey && !this.canUsePrelaunchPasskey()) return false;
         const operation = {};
         this.oauthUnlockOperation = operation;
+        const attempt = this.pendingBrowserOAuth;
         const ceremony = new AbortController();
         this.passkeyCeremony = ceremony;
         let masterKey;
@@ -3218,6 +3374,10 @@ class AccountService {
             return true;
         } catch (error) {
             if (!isCurrent()) return false;
+            if (attempt && ['NotAllowedError', 'AbortError'].includes(error?.name)) {
+                await this.cancelBrowserOAuthAttempt(attempt);
+                return false;
+            }
             reportDiagnostic('unlock.failed', {
                 outcome: unlockFailureOutcome(error), account: this.state.oauthProvider || 'google', prelaunch: usePrelaunchPasskey === true
             });
@@ -3946,6 +4106,7 @@ class AccountService {
     }
 
     beginSharedAccountHandoff() {
+        this.pendingBrowserOAuth = null;
         this.state.accountHandoffPending = true;
         this.lock({ accountChanged: true });
     }
@@ -4001,6 +4162,7 @@ class AccountService {
                 const settings = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
                 const pending = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
                 if (pending) {
+                    if (this.pendingBrowserOAuth && pending.attemptId === this.pendingBrowserOAuth.id) return;
                     // The exchange holds this lock until it commits. Finding
                     // its marker after acquiring the lock means it did not
                     // finish. Keep the marker (and old keys blocked), but let

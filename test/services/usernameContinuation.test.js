@@ -1,3 +1,4 @@
+import { chatDB } from '../../chat/db.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -268,6 +269,7 @@ test('cancelled credential operations cannot write into a replacement pending ac
 });
 
 test('cancelled registration finalization cannot install a zeroed key or replace account state', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
     const storage = new Map();
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } });

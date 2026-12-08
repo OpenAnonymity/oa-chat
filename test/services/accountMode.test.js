@@ -323,6 +323,7 @@ test('username accounts use identity-backed deferred redemption sync', async () 
 });
 
 test('username registration uploads no recovery material', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
     const values = new Map();
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } });
@@ -497,7 +498,8 @@ test('old SSO setup sessions refresh OAuth before creating an email-labeled pass
     }), false);
 });
 
-test('account settings retain the account-bound OAuth identity label', async () => {
+test('account settings retain the account-bound OAuth identity label', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const originalSaveSetting = chatDB.saveSetting;
     const originalState = { ...accountService.state };
     let saved = null;
@@ -520,7 +522,8 @@ test('account settings retain the account-bound OAuth identity label', async () 
     }
 });
 
-test('account settings retain a pseudonymous username beside the opaque account ID', async () => {
+test('account settings retain a pseudonymous username beside the opaque account ID', async t => {
+    t.mock.method(chatDB, 'getSetting', async () => null);
     const originalSaveSetting = chatDB.saveSetting;
     const originalState = { ...accountService.state };
     let saved = null;
