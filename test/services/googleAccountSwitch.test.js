@@ -83,6 +83,39 @@ test('a lost OAuth exchange keeps a durable marker and blocks old local keys', a
     assert.ok(saved.has(ACCOUNT_LOGIN_PENDING_KEY));
 });
 
+test('a tab closed during the cookie exchange releases its marker for a new registration', async t => {
+    const { service, saved, mock } = fixture(t);
+    const owners = new Set();
+    mock(navigator, 'locks', {
+        request: async (name, options, run) => {
+            if (!options.ifAvailable) return run({});
+            if (owners.has(name)) return run(null);
+            owners.add(name);
+            try { return await run({}); } finally { owners.delete(name); }
+        }
+    });
+    mock(sessionService, 'fetch', async () => {
+        const marker = saved.get(ACCOUNT_LOGIN_PENDING_KEY);
+        assert.ok(marker.attemptId && marker.ownerLock);
+        throw new Error('Exchange reply lost');
+    });
+    await service.authenticateWithOAuth('google', {completionToken:token});
+    const fresh = Object.create(service);
+    fresh.pendingBrowserOAuth = null;
+    let revocations = 0;
+    mock(sessionService, 'signOut', async () => { revocations++; });
+    await fresh.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(revocations, 0, 'another open tab still owns the attempt');
+    service.pendingBrowserOAuth.release();
+    await new Promise(resolve => setImmediate(resolve));
+    await fresh.recoverAbandonedOAuthLocked({registering:true});
+    assert.equal(revocations, 1);
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+    assert.equal(saved.get('account-settings').accountId, A);
+    mock(sessionService, 'fetch', async () => Response.json({code:'AUTHENTICATION_FAILED'}, {status:401}));
+    assert.deepEqual(await fresh.prepareUsernameContinuation('OldUser', {lookupOnly:true}), {kind:'register'});
+});
+
 test('a failed durable marker write cannot change the shared server session', async t => {
     const {service,calls,mock} = fixture(t);
     mock(chatDB,'saveSetting',async()=>{throw new Error('storage unavailable');});
@@ -294,4 +327,16 @@ test('untracked OAuth attempts from previous builds can be replaced only at regi
     await service.recoverAbandonedOAuthLocked({registering:true});
     assert.equal(signOuts, 1);
     assert.deepEqual(saved.get(ACCOUNT_LOGIN_PENDING_KEY), {provider:'google'});
+});
+
+test('startup revokes an interrupted pre-upgrade Google exchange under the origin lock', async t => {
+    const { service, saved, mock } = fixture(t);
+    saved.set(ACCOUNT_LOGIN_PENDING_KEY, {provider:'google'});
+    mock(navigator, 'locks', { request: async (_name, _options, run) => run({}) });
+    let revocations = 0;
+    mock(sessionService, 'signOut', async () => { revocations++; });
+    await service.recoverAbandonedOAuthLocked();
+    assert.equal(revocations, 1);
+    assert.equal(saved.has(ACCOUNT_LOGIN_PENDING_KEY), false);
+    assert.equal(saved.get('account-settings').accountId, A);
 });

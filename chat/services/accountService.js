@@ -1491,7 +1491,8 @@ class AccountService {
             }
             // Normal startup needn't queue behind another tab's encrypted sync.
             // Recovery re-reads the marker under the lock before touching the session.
-            if ((await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY))?.attemptId) {
+            const startupMarker = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
+            if (startupMarker?.attemptId || (startupMarker?.provider === 'google' && globalThis.navigator?.locks?.request)) {
                 await withAccountDataLock(() => this.recoverAbandonedOAuthLocked());
             }
             await this.releasePreviousVersionAccountIfNeeded();
@@ -2509,12 +2510,31 @@ class AccountService {
     // Google OAuth Authentication
     // =========================================================================
 
+    async beginBrowserOAuthAttemptLocked(provider) {
+        const attempt = { id: crypto.randomUUID(), accountId: null };
+        attempt.release = await claimOAuthAttempt(attempt.id);
+        try {
+            await chatDB.saveSetting(ACCOUNT_LOGIN_PENDING_KEY, {
+                provider, attemptId: attempt.id, ownerLock: Boolean(attempt.release)
+            });
+        } catch (error) {
+            attempt.release?.();
+            throw error;
+        }
+        this.pendingBrowserOAuth?.release?.();
+        this.pendingBrowserOAuth = attempt;
+        storeOAuthAttemptId(attempt.id);
+        return attempt;
+    }
+
     /** Serialize the cookie exchange with account data writers. Until the new
      * identity is saved atomically, a durable marker blocks the previous keys. */
     async completeBrowserOAuthSession(provider, token, { isCurrent, onStarted }) {
         return withAccountDataLock(async () => {
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
-            await chatDB.saveSetting(ACCOUNT_LOGIN_PENDING_KEY, { provider });
+            // Take ownership before the first request that can replace the cookie.
+            // A fresh tab can recover this exchange even if its reply never arrives.
+            const attempt = await this.beginBrowserOAuthAttemptLocked(provider);
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
             onStarted();
             ++this.syncInitializationGeneration;
@@ -2542,25 +2562,16 @@ class AccountService {
             };
             // Keep a new browser identity provisional until its passkey unlocks.
             // The durable marker fences shared-cookie users, including after reload.
-            const attempt = sameAccount ? null : { id: crypto.randomUUID(), accountId };
-            storeOAuthAttemptId(attempt?.id);
-            if (attempt) {
-                attempt.release = await claimOAuthAttempt(attempt.id);
-                try {
-                    await chatDB.updateSettings([{
-                        key: ACCOUNT_LOGIN_PENDING_KEY,
-                        value: { provider, attemptId: attempt.id, ownerLock: Boolean(attempt.release) }
-                    }], [ACCOUNT_KEY_BUNDLE, ACCOUNT_MASTER_CRYPTO_KEY,
-                        ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY, ACCOUNT_SYNC_ID_KEY]);
-                } catch (error) {
-                    attempt.release?.();
-                    throw error;
-                }
-            } else {
+            if (sameAccount) {
                 await chatDB.updateSettings([{ key: ACCOUNT_SETTINGS_KEY, value: settings }], [ACCOUNT_LOGIN_PENDING_KEY]);
+                attempt.release?.();
+                this.pendingBrowserOAuth = null;
+                storeOAuthAttemptId(null);
+            } else {
+                attempt.accountId = accountId;
+                await chatDB.updateSettings([], [ACCOUNT_KEY_BUNDLE, ACCOUNT_MASTER_CRYPTO_KEY,
+                    ACCOUNT_MASTER_KEY_BYTES, ACCOUNT_SYNC_DERIVATION_KEY, ACCOUNT_SYNC_ID_KEY]);
             }
-            this.pendingBrowserOAuth?.release?.();
-            this.pendingBrowserOAuth = attempt;
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
             if (this.state.accountId !== accountId) {
                 this.masterKey?.fill(0);
@@ -2619,7 +2630,15 @@ class AccountService {
     async recoverAbandonedOAuthLocked({ registering = false } = {}) {
         if (this.pendingBrowserOAuth) return;
         const marker = await chatDB.getSetting(ACCOUNT_LOGIN_PENDING_KEY);
-        if (!marker?.attemptId) return;
+        if (!marker?.attemptId) {
+            // Earlier builds held the origin-wide lock for the entire exchange.
+            // A Google-only marker still present under that lock has no active writer.
+            if (marker?.provider === 'google' && Object.keys(marker).length === 1 && globalThis.navigator?.locks?.request) {
+                const abandoned = await this.beginBrowserOAuthAttemptLocked('google');
+                await this.cancelBrowserOAuthAttemptLocked(abandoned);
+            }
+            return;
+        }
         const attempt = { id: marker.attemptId };
         if (marker.ownerLock) {
             attempt.release = await claimOAuthAttempt(attempt.id);
