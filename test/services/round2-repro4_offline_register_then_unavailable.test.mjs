@@ -12,6 +12,7 @@ function fakeServer() {
     const accounts = new Map(); // accountId -> { status, username, credentialId }
     const calls = [];
     let n = 0;
+    let sessionAccountId = null;
     let holdRegisterReply = false;
     const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
     const fetch = async (url, init) => {
@@ -45,8 +46,10 @@ function fakeServer() {
         if (path === '/auth/login') {
             const a = accounts.get(body.accountId);
             assert.equal(body.credentialId, a.credentialId);
+            sessionAccountId = body.accountId;
             return json(200, { wrappedKeyPasskey: a.wrappedKeyPasskey });
         }
+        if (path === '/auth/keyring' && sessionAccountId) return json(200, { accountId: sessionAccountId });
         return json(500, { error: 'unexpected ' + path });
     };
     return { accounts, calls, fetch, set holdRegisterReply(v) { holdRegisterReply = v; } };
@@ -55,6 +58,7 @@ function fakeServer() {
 function fakeAuthenticator() {
     const creds = new Map(); // `${rpId}|${userHandle}` -> credentialId  (CTAP2 rk overwrite semantics)
     let n = 0;
+    let sessionAccountId = null;
     return {
         creds,
         credentials: {
