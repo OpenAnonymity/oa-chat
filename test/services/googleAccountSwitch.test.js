@@ -14,8 +14,12 @@ const token = 'a'.repeat(43);
 function fixture(t, target = B) {
     // Node 24 versions differ in whether navigator supplies a read-only Web Locks API.
     // Each scenario explicitly controls the browser capabilities it exercises.
-    const browserNavigator = {};
-    t.mock.getter(globalThis, 'navigator', () => browserNavigator);
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+    t.after(() => {
+        if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+        else delete globalThis.navigator;
+    });
     const saved = new Map([['account-settings', { accountId: A, username: 'olduser' }],
         ['account-key-bundle-v1', { accountId: A }]]);
     const calls = [];
