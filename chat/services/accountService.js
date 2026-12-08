@@ -2022,16 +2022,23 @@ class AccountService {
                 }
                 assertCurrent();
             };
-            await this.switchUsernameBinding({
-                accountId, username: request.username, credentialId: request.credential.id, assertCurrent,
-                checkBinding, pendingMarker: { accountId, registerFrom: previousAccountId },
-                authenticate: async () => {
-                    await fetchJson('/auth/register', request);
-                    // A replay only retains the encrypted wrapper. Leave the pending
-                    // marker until sign-in proves the new credential and unwraps it.
-                    return masterKey;
-                }
-            });
+            let registered = false;
+            try {
+                await this.switchUsernameBinding({
+                    accountId, username: request.username, credentialId: request.credential.id, assertCurrent,
+                    checkBinding, pendingMarker: { accountId, registerFrom: previousAccountId },
+                    authenticate: async () => {
+                        await fetchJson('/auth/register', request);
+                        registered = true;
+                        // A replay only retains the encrypted wrapper. Leave the pending
+                        // marker until sign-in proves the new credential and unwraps it.
+                        return masterKey;
+                    }
+                });
+            } catch (error) {
+                if (registered) error.accountCreated = true;
+                throw error;
+            }
             return;
         }
         return withAccountDataLock(async () => {
@@ -3807,7 +3814,7 @@ class AccountService {
                 reportDiagnostic('unlock.failed', { outcome: unlockFailureOutcome(error), account: 'username', prelaunch: false });
             }
 
-            const message = toFriendlyError(error);
+            const message = dismissed ? 'Passkey prompt was cancelled' : toFriendlyError(error);
             const shouldOfferRecovery = !normalizedUsername && (
                 !!this.recoveryPayload ||
                 message.includes('No passkey') ||

@@ -96,7 +96,7 @@ async function setup(t, { stale = false, cancel = false, failLogin = false, sess
         get: async () => {
             assert.equal(settings.get('account-settings').accountId, X, 'X survives until passkey succeeds');
             assert.equal(settings.has(ACCOUNT_LOGIN_PENDING_KEY), false);
-            if (cancel) throw new DOMException('Canceled', 'NotAllowedError');
+            if (cancel) throw new DOMException('Canceled', typeof cancel === 'string' ? cancel : 'NotAllowedError');
             return {
                 id: 'y-passkey', rawId: new Uint8Array([3]).buffer, type: 'public-key',
                 response: { clientDataJSON: new Uint8Array([1]).buffer,
@@ -266,6 +266,13 @@ test('canceling Y’s passkey leaves X’s session, keys, tickets and settings u
     assert.equal(h.broadcasts.length, 0);
 });
 
+test('a native AbortError releases the username without throttling the next attempt', async t => {
+    await setup(t, { cancel: 'AbortError' });
+    assert.equal(await accountService.unlockWithUsername('second-user'), false);
+    assert.match(accountService.state.error, /cancel/);
+    assert.equal(accountService.failedAttempts.length, 0);
+});
+
 for (const sessionId of [X, Y]) {
     test(`registering a second spelling verifies the session owner ${sessionId} before switching wallets`, async t => {
         const h = await setup(t, { sessionId });
@@ -274,7 +281,7 @@ for (const sessionId of [X, Y]) {
             previousAccountId: X, masterKey: h.targetKey
         });
         if (sessionId === X) {
-            await assert.rejects(registration, /session could not be verified/);
+            await assert.rejects(registration, { accountCreated: true, message: /session could not be verified/ });
             assert.equal(h.settings.get(ACCOUNT_LOGIN_PENDING_KEY).accountId, Y);
             assert.equal(h.settings.get('account-key-bundle-v1').accountId, X);
             assert.deepEqual(h.settings.get('tickets-active'), [{ finalized_ticket: 'x-ticket' }]);
