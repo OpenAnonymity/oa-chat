@@ -376,7 +376,7 @@ class AccountModal {
             : needsEncryptionSetup
                 ? 'Finish account setup'
                 : needsEncryptionUnlock
-                    ? 'Google is signed in; encrypted data is locked'
+                    ? `${this.getOAuthProviderLabel()} is signed in; encrypted data is locked`
                     : 'Account';
         const accountLabel = this.accountState?.username ||
             this.accountState?.oauthEmail ||
@@ -408,7 +408,7 @@ class AccountModal {
                 : needsEncryptionSetup
                     ? 'Finish account setup'
                     : needsEncryptionUnlock
-                        ? 'Unlock encrypted data; Google is signed in'
+                        ? `Unlock encrypted data; ${this.getOAuthProviderLabel()} is signed in`
                         : 'Account'
         );
         tabBtn.setAttribute('aria-controls', isLoggedIn ? 'account-settings-menu' : 'account-modal');
@@ -761,8 +761,8 @@ class AccountModal {
     // Creation Flow Handlers
     // =========================================================================
 
-    getOAuthProviderLabel() {
-        return 'Google';
+    getOAuthProviderLabel(provider = this.accountState?.oauthProvider || this.oauthProvider) {
+        return provider === 'apple' ? 'Apple' : 'Google';
     }
 
     /**
@@ -1080,7 +1080,7 @@ class AccountModal {
         // Preserve a remembered legacy account's unlock/recovery path for
         // callers that have not already cleared a mismatched account binding.
         if (state.accountId && !state.username &&
-            (!state.googleLinked || state.encryptionMode === 'LEGACY_PASSKEY')) return 'accountId';
+            (!(state.googleLinked || state.appleLinked) || state.encryptionMode === 'LEGACY_PASSKEY')) return 'accountId';
         return this.identifierMode || 'username';
     }
 
@@ -1895,7 +1895,7 @@ class AccountModal {
             )
         );
         const usesIdentityLogin =
-            state.googleLinked &&
+            (state.googleLinked || state.appleLinked) &&
             state.encryptionMode !== 'LEGACY_PASSKEY';
         const usesNamedLogin = usesIdentityLogin || Boolean(state.username);
 
@@ -2022,6 +2022,7 @@ class AccountModal {
                                 <p class="account-compact-detail-status"><span class="account-compact-dot is-success"></span>${usesNamedLogin ? 'End-to-end encrypted' : 'Passkey unlocked'}</p>
                                 <p>Tickets and preferences sync encrypted with your passkey.</p>
                                 ${state.googleLinked ? `<p class="account-compact-provider">${this.renderOAuthProviderIcon('google', 'w-3.5 h-3.5')} Google connected</p>` : ''}
+                                ${state.appleLinked ? '<p class="account-compact-provider">Apple connected</p>' : ''}
                                 ${!usesNamedLogin ? `<button id="account-copy-id-btn" class="account-compact-copy-id account-number-text" type="button" title="Copy account ID">Copy account ID · ${this.escapeHtml(formattedAccountId)}</button>` : ''}
                             </div></div>
                         </div>
@@ -2309,7 +2310,7 @@ class AccountModal {
                     : isSetup
                         ? 'Create a passkey. It encrypts your tickets and preferences so only you can access them.'
                         : returningGoogle
-                        ? 'Google sign-in succeeded. Use your saved passkey to unlock your encrypted tickets and preferences.'
+                        ? `${this.getOAuthProviderLabel()} sign-in succeeded. Use your saved passkey to unlock your encrypted tickets and preferences.`
                         : 'The Open Anonymity Project encrypts your tickets and preferences so only you can access them.';
         const idleCta = isLegacyMigration
             ? 'Upgrade with passkey'
@@ -2464,6 +2465,8 @@ class AccountModal {
         const closeCompleteBtn = document.getElementById('close-complete-btn');
         if (closeCompleteBtn) closeCompleteBtn.onclick = () => this.close();
 
+        const appleBtn = document.getElementById('account-apple-btn');
+        if (appleBtn) appleBtn.onclick = () => this.handleOAuthAuthentication('apple');
         const googleBtn = document.getElementById('account-google-btn');
         if (googleBtn) {
             googleBtn.onclick = () => this.handleOAuthAuthentication('google');

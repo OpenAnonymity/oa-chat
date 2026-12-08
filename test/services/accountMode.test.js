@@ -758,3 +758,11 @@ test('a landing-page completion token finishes Google sign-in without a second p
         accountService.cryptoKey = originals.cryptoKey;
     }
 });
+
+test('an Apple account without an email uses its own wallet and passkey label', () => {
+    assert.equal(oauthSessionNeedsEmailRefresh({ appleLinked: true, encryptionMode: 'PRF_PENDING' }), false);
+    assert.equal(inferPersistedEncryptionMode({ appleLinked: true, encryptionCredentialId: 'existing' }), 'PRF');
+    const state = { accountId: '1234567890123456', oauthProvider: 'apple', appleLinked: true };
+    assert.equal(accountService.encryptionPasskeyLabel.call({ state }), 'OA account 1234567890123456');
+    assert.deepEqual(accountService.getLinkedOAuthProviders.call({ state }), ['apple']);
+});

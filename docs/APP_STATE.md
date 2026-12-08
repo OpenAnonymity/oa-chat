@@ -9696,3 +9696,11 @@ PDF.js runs on-device. An unreadable or sparsely labelled page, an image-dominan
 The self-hosted Mozilla PDF.js legacy browser and worker modules in `chat/vendor/pdfjs-6.5.438/` come from the Apache-2.0 `pdfjs-dist@6.5.438` npm distribution. The shipped license is alongside them. The browser regression fixture is `test-browser/pdf-attachments.html`.
 
 Sending a PDF moves the text and attachment out of the composer and into a temporary prompt bubble immediately, including before the first chat is created. Follow-ups in a rendered PDF chat use the same immediate bubble. The saved attachment row identifies its session before the history read, including after reopening a chat. File and context validation still finish before inference. The reply area uses the normal pending label as soon as the prompt appears. A fresh ticket session shows “Requesting ephemeral key” through local PDF preparation and key acquisition. A session with ready access shows “Waiting for response”. A rejected or stopped send restores the draft to its own chat, preserving additional text and files entered during preparation. The browser gives the saved message the same ID after preflight succeeds. Stopping or failing preflight removes the temporary bubble and leaves the draft and attachments available. The browser regression is `test-faults/pdf-send-preview.mjs`.
+
+### Apple sign-in on staging web
+
+The landing and chat accept an Apple completion on the registered staging web origin.
+Apple identity and the encrypted wallet are separate steps. The account service uses
+the authenticated account ID to select the wallet, even if an Apple account is
+already open in the browser. An Apple account can lack email. Its OA account ID
+provides a local passkey label in that case. Google keeps its existing email checks.

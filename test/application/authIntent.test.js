@@ -414,3 +414,18 @@ test('the zkAPI entry on a build without payment modes is an ordinary visit', as
     assert.deepEqual(route, { handled: false, action: 'none' });
     assert.equal(harness.replacements.length, 1, 'the address is still cleaned');
 });
+
+test('staging Apple handoff verifies the selected identity even when an Apple wallet is already unlocked', async () => {
+    const harness = createHarness({
+        accountId: '1234567890123456', appleLinked: true, sessionVerified: true, status: 'unlocked'
+    }, '?auth=apple', `#oauth=${COMPLETION_TOKEN}`);
+    harness.locationImpl.origin = 'https://staging.openanonymity.ai';
+    const routing = routeAuthenticationIntent(harness);
+    harness.releaseBootstrap();
+    assert.deepEqual(await routing, { handled: true, action: 'complete' });
+    assert.deepEqual(harness.completions, [['apple', COMPLETION_TOKEN]]);
+    assert.equal(harness.clears, 0);
+    assert.equal(harness.replacements[0][2].includes(COMPLETION_TOKEN), false);
+    harness.locationImpl.origin = 'https://chat.openanonymity.ai';
+    assert.equal(getAuthenticationIntent(harness.locationImpl), null);
+});

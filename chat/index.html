@@ -233,7 +233,9 @@
             try {
                 const params = new URLSearchParams(window.location.search);
                 const intent = params.get('auth');
-                if (intent === 'google' || intent === 'username' || params.has('tickets')) {
+                const signIn = intent === 'google' || intent === 'username' ||
+                    (intent === 'apple' && location.origin === 'https://staging.openanonymity.ai' && !window.electronAPI?.isElectron);
+                if (signIn || params.has('tickets')) {
                     document.documentElement.setAttribute('data-auth-arriving', '');
                 }
                 // A sign-in hand-off ends in a passkey sheet. Say so from the
@@ -241,7 +243,7 @@
                 // behind the sheet (AccountModal.renderWaitingLayer), naming
                 // the username when the hand-off carries one — so the wait
                 // reads as one state from the landing page to the sheet.
-                if (intent === 'google' || intent === 'username') {
+                if (signIn) {
                     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
                     const username = intent === 'username'
                         ? String(fragment.get('username') || '').normalize('NFKC').trim().toLowerCase()

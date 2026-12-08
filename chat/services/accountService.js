@@ -26,6 +26,7 @@
  *   - Legacy recovery-code brute force is mitigated by Argon2id.
  */
 
+import { appleWebSignInAvailable } from '../domain/appleWebSignIn.js';
 import { ORG_API_BASE, ORG_AUTH_ORIGIN } from './orgEndpoints.js';
 import { chatDB } from '../db.js';
 import { generateRecoveryCode, isValidRecoveryCode, normalizeRecoveryCode } from './recoveryCode.js';
@@ -70,7 +71,8 @@ const RESERVED_USERNAMES = new Set([
     'system'
 ]);
 const OAUTH_PROVIDERS = Object.freeze({
-    google: Object.freeze({ label: 'Google' })
+    google: Object.freeze({ label: 'Google' }),
+    apple: Object.freeze({ label: 'Apple' })
 });
 
 export function inferPersistedEncryptionMode(settings) {
@@ -78,7 +80,7 @@ export function inferPersistedEncryptionMode(settings) {
     if (settings?.credentialId) return 'LEGACY_PASSKEY';
     if (
         settings?.encryptionCredentialId &&
-        settings?.googleLinked
+        (settings?.googleLinked || settings?.appleLinked)
     ) {
         return 'PRF';
     }
@@ -86,6 +88,7 @@ export function inferPersistedEncryptionMode(settings) {
 }
 
 export function oauthSessionNeedsEmailRefresh(session) {
+    if (session?.appleLinked === true) return false;
     const mode = session?.encryptionMode;
     const email = typeof session?.email === 'string'
         ? session.email.trim()
@@ -609,9 +612,9 @@ export { isAmbiguousAccountFailure, toFriendlyAccountError };
 
 const toFriendlyError = toFriendlyAccountError;
 
-export function toFriendlyOAuthError(error) {
+export function toFriendlyOAuthError(error, provider = 'google') {
     if (Number(error?.status) >= 500) {
-        return 'Google sign-in is temporarily unavailable. Please retry.';
+        return `${getOAuthProvider(provider).label} sign-in is temporarily unavailable. Please retry.`;
     }
     return toFriendlyError(error);
 }
@@ -704,6 +707,7 @@ const CURRENT_ACCOUNT_RECORD_FIELDS = Object.freeze([
     'encryptionCredentialId',
     'encryptionMode',
     'googleLinked',
+    'appleLinked',
     'lastOAuthProvider',
     'oauthEmail'
 ]);
@@ -779,6 +783,7 @@ class AccountService {
             // short of tickets stops waiting for it and reports the shortage.
             ticketSyncFailed: false,
             googleLinked: false,
+            appleLinked: false,
             oauthProvider: null,
             oauthEmail: null,
             oauthSetupRequired: false,
@@ -1511,6 +1516,7 @@ class AccountService {
                 this.state.encryptionMode = inferPersistedEncryptionMode(settings);
                 this.state.recoveryConfirmed = !!settings.recoveryConfirmed;
                 this.state.googleLinked = !!settings.googleLinked;
+                this.state.appleLinked = !!settings.appleLinked;
                 this.state.oauthProvider = settings.lastOAuthProvider || null;
                 this.state.oauthEmail = typeof settings.oauthEmail === 'string'
                     ? settings.oauthEmail.trim() || null
@@ -1548,7 +1554,7 @@ class AccountService {
                 this.completeAuthBootstrap();
                 return;
             }
-            if (this.state.accountId && this.state.googleLinked) {
+            if (this.state.accountId && (this.state.googleLinked || this.state.appleLinked)) {
                 void this.restoreOAuthLockedSession()
                     .catch(() => false)
                     .finally(() => this.completeAuthBootstrap());
@@ -1725,11 +1731,13 @@ class AccountService {
         if (!expectedAccountId || !isCurrentAccount()) return false;
         let anyLinked = false;
         for (const provider of Object.keys(OAUTH_PROVIDERS)) {
+            if (provider === 'apple' && !appleWebSignInAvailable()) continue;
             try {
                 const session = await fetchJson(`/auth/${provider}/session`, null, {
                     method: 'GET'
                 });
                 if (!isCurrentAccount()) return false;
+                if (normalizeAccountId(session.accountId) !== expectedAccountId) continue;
                 this.state[`${provider}Linked`] = true;
                 if (session.email) {
                     this.state.oauthEmail = session.email;
@@ -1765,6 +1773,7 @@ class AccountService {
             encryptionMode: this.state.encryptionMode,
             recoveryConfirmed: this.state.recoveryConfirmed,
             googleLinked: this.state.googleLinked,
+            appleLinked: this.state.appleLinked,
             lastOAuthProvider: this.state.oauthProvider,
             oauthEmail: this.state.oauthEmail,
             updatedAt: Date.now()
@@ -2307,7 +2316,7 @@ class AccountService {
                 this.state.accountId,
                 {
                     identityBacked: !!(
-                        this.state.googleLinked ||
+                        this.state.googleLinked || this.state.appleLinked ||
                         this.state.username ||
                         ['PRF', 'PRF_PENDING', 'LEGACY_SSO'].includes(
                             this.state.encryptionMode
@@ -2476,7 +2485,7 @@ class AccountService {
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
             const accountId = normalizeAccountId(session.accountId);
             if (!accountId || oauthSessionNeedsEmailRefresh(session)) {
-                throw new Error('Google sign-in could not be confirmed. Please try again.');
+                throw new Error(`${getOAuthProvider(provider).label} sign-in could not be confirmed. Please try again.`);
             }
             const saved = await chatDB.getSetting(ACCOUNT_SETTINGS_KEY);
             if (!isCurrent()) throw new Error('Account changed while signing in. Please try again.');
@@ -2487,7 +2496,7 @@ class AccountService {
                 encryptionCredentialId: sameAccount ? saved.encryptionCredentialId || null : null,
                 encryptionMode: session.encryptionMode || (sameAccount ? inferPersistedEncryptionMode(saved) : null),
                 recoveryConfirmed: sameAccount && Boolean(saved.recoveryConfirmed),
-                googleLinked: true, lastOAuthProvider: provider, oauthEmail: session.email || null,
+                googleLinked: provider === 'google', appleLinked: provider === 'apple', lastOAuthProvider: provider, oauthEmail: session.email || null,
                 updatedAt: Date.now()
             };
             await chatDB.updateSettings([{ key: ACCOUNT_SETTINGS_KEY, value: settings }], [
@@ -2518,6 +2527,10 @@ class AccountService {
      * popup from the click. Ordinary Google login may switch accounts. */
     async authenticateWithOAuth(provider, { link = false, completionToken = null } = {}) {
         const providerConfig = getOAuthProvider(provider);
+        if (provider === 'apple' && !appleWebSignInAvailable()) {
+            this.setError('Apple sign-in is unavailable here.');
+            return null;
+        }
         const isDesktopOAuth = window.electronAPI?.isElectron === true;
         const handoffToken = !isDesktopOAuth && !link && completionToken
             ? String(completionToken)
@@ -2667,7 +2680,8 @@ class AccountService {
             }
 
             this.state.accountId = accountId;
-            this.state[`${provider}Linked`] = true;
+            this.state.googleLinked = provider === 'google';
+            this.state.appleLinked = provider === 'apple';
             this.state.oauthProvider = provider;
             this.state.oauthEmail = session.email || null;
             this.state.encryptionMode = session.encryptionMode ||
@@ -2824,7 +2838,7 @@ class AccountService {
                 this.setState({ busy: false, action: null,
                     oauthSetupRequired: false, oauthRecoveryRequired: false,
                     oauthKeyringRequired: false, oauthLegacyPasskeyRequired: false,
-                    error: toFriendlyOAuthError(error) });
+                    error: toFriendlyOAuthError(error, provider) });
                 return null;
             }
             const restorePreviousAccount = !link &&
@@ -2865,7 +2879,7 @@ class AccountService {
                 oauthRecoveryRequired: false,
                 oauthKeyringRequired: false,
                 oauthLegacyPasskeyRequired: false,
-                error: toFriendlyOAuthError(error)
+                error: toFriendlyOAuthError(error, provider)
             });
             if (
                 syncSuspended &&
@@ -2987,6 +3001,10 @@ class AccountService {
         return true;
     }
 
+    encryptionPasskeyLabel() {
+        return this.state.oauthEmail || (this.state.oauthProvider === 'apple' ? `OA account ${this.state.accountId}` : null);
+    }
+
     async setupOAuthKeyring() {
         if (!this.state.accountId || !this.state.sessionVerified) {
             this.setError('Sign in before creating an encryption passkey');
@@ -3001,7 +3019,7 @@ class AccountService {
         try {
             const wrapper = await createEncryptionKeyWrapper(
                 masterKey,
-                this.state.oauthEmail,
+                this.encryptionPasskeyLabel(),
                 this.keyringWrappers.map(item => item.credentialId)
             );
             await fetchJson('/auth/keyring', wrapper);
@@ -3201,7 +3219,7 @@ class AccountService {
         } catch (error) {
             if (!isCurrent()) return false;
             reportDiagnostic('unlock.failed', {
-                outcome: unlockFailureOutcome(error), account: 'google', prelaunch: usePrelaunchPasskey === true
+                outcome: unlockFailureOutcome(error), account: this.state.oauthProvider || 'google', prelaunch: usePrelaunchPasskey === true
             });
             this.setState({
                 busy: false,
@@ -3617,7 +3635,7 @@ class AccountService {
                 Object.assign(this.state, {
                     accountId, username, credentialId: assertion.id, encryptionCredentialId: null,
                     encryptionMode: 'LEGACY_PASSKEY', sessionVerified: true,
-                    googleLinked: false, oauthProvider: null, oauthEmail: null,
+                    googleLinked: false, appleLinked: false, oauthProvider: null, oauthEmail: null,
                     oauthSetupRequired: false, oauthRecoveryRequired: false,
                     oauthKeyringRequired: false, oauthLegacyPasskeyRequired: false,
                     recoveryConfirmed: false, recoveryCode: null, recoveryRequired: false
@@ -3804,10 +3822,10 @@ class AccountService {
         }
         this.state.oauthKeyringRequired =
             !accountChanged && this.state.encryptionMode === 'PRF' &&
-            this.state.googleLinked;
+            (this.state.googleLinked || this.state.appleLinked);
         this.state.oauthLegacyPasskeyRequired =
             !accountChanged && this.state.encryptionMode === 'LEGACY_PASSKEY' &&
-            this.state.googleLinked;
+            (this.state.googleLinked || this.state.appleLinked);
         syncService.clearCredentials();
         syncService.stopPeriodicSync();
         this.updateStatus();
@@ -4026,6 +4044,7 @@ class AccountService {
                     encryptionCredentialId: settings.encryptionCredentialId || null,
                     encryptionMode: inferPersistedEncryptionMode(settings),
                     googleLinked: !!settings.googleLinked,
+                    appleLinked: !!settings.appleLinked,
                     oauthProvider: settings.lastOAuthProvider || null,
                     oauthEmail: settings.oauthEmail || null,
                     recoveryConfirmed: !!settings.recoveryConfirmed,
@@ -4107,6 +4126,7 @@ class AccountService {
         this.state.recoveryCode = null;
         this.state.recoveryRequired = false;
         this.state.googleLinked = false;
+        this.state.appleLinked = false;
         this.state.oauthProvider = null;
         this.state.oauthEmail = null;
         this.state.oauthSetupRequired = false;
