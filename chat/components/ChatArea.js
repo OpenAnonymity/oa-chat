@@ -419,9 +419,13 @@ export default class ChatArea {
             }
         });
 
-        messagesContainer.addEventListener('mouseup', () => {
-            window.setTimeout(() => this.maybeShowQuickAskPopover(), 0);
-        });
+        // A selection may end in the chat margin, outside messagesContainer.
+        let selectionStartedInReply = false;
+        document.addEventListener('mouseup', (e) => {
+            const checkSelection = selectionStartedInReply || messagesContainer.contains(e.target);
+            selectionStartedInReply = false;
+            if (checkSelection) window.setTimeout(() => this.maybeShowQuickAskPopover(), 0);
+        }, true);
 
         messagesContainer.addEventListener('keyup', (e) => {
             if (e.key === 'Shift' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') {
@@ -441,6 +445,7 @@ export default class ChatArea {
         });
 
         document.addEventListener('pointerdown', (e) => {
+            selectionStartedInReply = e.button === 0 && Boolean(e.target.closest?.('#messages-container .message-assistant .message-content'));
             if (e.target.closest?.('.quick-ask-popover, .quick-ask-window')) return;
             if (this.quickAsk.window && !this.quickAsk.window.classList.contains('hidden')) {
                 this.closeQuickAskWindow();

@@ -5544,6 +5544,9 @@ Fixes for `oa-commercial/docs/audits/RELEASE_BROWSER_AUDIT_2026-09-29.md` (stagi
 
 - The selection popover (`ChatArea.ensureQuickAskPopover`) is one text-only
   toolbar for dragged text, a double-clicked word or a selected paragraph.
+  A drag starting in a reply can finish in the chat margin. The document-level
+  mouseup handler checks the selected range there as well as inside the message list.
+  Both actions are covered by `node test-faults/selection-margin.mjs`.
   A browser-generated trailing newline can put the DOM endpoint outside the
   final reply. The toolbar clips it to the reply when the visible text agrees.
   Each half ("Add to chat" or "Ask") fills edge to edge on hover (no
