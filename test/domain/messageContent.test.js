@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { buildAnnotatedMessage } from '../../chat/domain/quickAsk.js';
 import assert from 'node:assert/strict';
 import {
     getMessageTextContent,
@@ -140,4 +141,25 @@ test('PDF projection follows the current question, including inline questions, i
     assert.match(send('What is the conclusion?'), /End of file/);
     const history = [first, { role: 'user', content: 'Explain the graph' }, { role: 'user', content: 'Why?' }];
     assert.equal(processMessagesForApi(history, 'model')[0].content[1].file.file_data, pdf.dataUrl);
+});
+
+test('annotated requests send the canonical prompt and attachments without inline mark instructions', () => {
+    const { content, layout } = buildAnnotatedMessage([
+        { quote: 'Subsistence', comment: 'Does income include it?' },
+        { quote: 'Surplus', comment: 'Is the share constant?' }
+    ], 'Explain both.');
+    const user = { role: 'user', content, annotationLayout: layout,
+        annotationSources: [{ messageId: 'private-local-source' }],
+        files: [{ type: 'image/png', dataUrl: 'data:image/png;base64,AA==' }] };
+    const request = (messages, options) => processMessagesForApi(messages, 'model', options);
+    const [text, image] = request([user])[0].content;
+    assert.equal(text.text, content);
+    assert.equal(image.type, 'image_url');
+    assert.equal(user.content, content);
+    const history = request([user, { role: 'assistant', content: 'Answer.' }, { role: 'user', content: 'Next' }]);
+    assert.equal(history[0].content[0].text, content);
+    assert.equal(history.at(-1).content, 'Next');
+    assert.equal(request([user], { apiOverrideContent: 'Edited and redacted' })[0].content[0].text, 'Edited and redacted');
+    assert.equal(request([user], { apiOverrideContent: 'Memory\n' + content })[0].content[0].text, 'Memory\n' + text.text);
+    assert.equal(request([{ ...user, annotationLayout: [[9999, 0]] }])[0].content[0].text, content);
 });

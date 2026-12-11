@@ -1112,14 +1112,13 @@ export default class CouncilController {
         session,
         synthesisEntry,
         sanitizedMessages,
-        userMessage,
         stageEntries,
         abortController,
         typingId = null,
         streamTarget = null
     }) {
-        const userQuery = getMessageTextContent(userMessage?.content).trim()
-            || getMessageTextContent(sanitizedMessages[sanitizedMessages.length - 1]?.content).trim();
+        const prompt = sanitizedMessages.findLast(message => message.role === 'user');
+        const userQuery = getMessageTextContent(prompt?.content).trim();
         const messages = buildCouncilSynthesisMessages({
             userQuery,
             conversationContext: this.buildSynthesisConversationContext(sanitizedMessages),
@@ -1318,7 +1317,6 @@ export default class CouncilController {
                             session,
                             synthesisEntry,
                             sanitizedMessages,
-                            userMessage,
                             stageEntries: assistantMessage.council.stage1,
                             abortController,
                             typingId: null,

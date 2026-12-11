@@ -99,6 +99,7 @@ import {
     QUICK_ASK_MODEL_IDS,
     hasLowQuickAskRates,
     buildQuickAskMessages,
+    buildAnnotatedMessage,
     buildQuickAskQuestion,
     normalizeQuickAskSelection
 } from './domain/quickAsk.js';
@@ -2355,10 +2356,12 @@ class ChatApp {
     clearChatbarStateForSession(sessionId) {
         if (!sessionId) return;
         this.sessionChatbarStates.delete(sessionId);
+        this.chatArea?.clearComposerAnnotations?.(undefined, sessionId);
     }
 
     clearAllChatbarStates() {
         this.sessionChatbarStates.clear();
+        this.chatArea?.clearAllComposerAnnotations?.();
     }
 
     /**
@@ -8330,7 +8333,13 @@ class ChatApp {
         // own key so it cannot reserve a later New Chat until streaming ends.
         const submissionKey = sessionId || Symbol('new-chat');
         if (this.sendSubmissionsInFlight.has(submissionKey)) return;
-        const rawContent = options.rawContent ?? this.elements.messageInput.value ?? '';
+        // A composer send carries any "Add to chat" annotations ahead of the
+        // typed text; sends with explicit content (retry, edit) never do.
+        const composerText = options.rawContent ?? this.elements.messageInput.value ?? '';
+        const annotations = options.rawContent === undefined && sessionId === this.state.currentSessionId
+            ? (this.chatArea?.getComposerAnnotations?.() || { ids: [], annotations: [] })
+            : { ids: [], annotations: [] };
+        const { content: rawContent, layout: annotationLayout } = buildAnnotatedMessage(annotations.annotations, composerText);
         const files = [...(options.files || this.uploadedFiles)];
         if (!rawContent.trim() && !files.length) return;
         const submission = {
@@ -8340,6 +8349,10 @@ class ChatApp {
             generation: this.sessionNavigationGeneration,
             controller: new AbortController(),
             rawContent,
+            composerText,
+            annotationIds: annotations.ids,
+            annotationSources: annotations.sources,
+            annotationLayout,
             files,
             searchEnabled: options.searchEnabled ?? this.searchEnabled,
             reasoningEnabled: options.reasoningEnabled ?? this.reasoningEnabled,
@@ -8361,7 +8374,7 @@ class ChatApp {
                 this.elements.messagesContainer?.querySelector?.(':scope > [data-pdf-session]')?.dataset.pdfSession === sessionId;
             if ((pdfFollowUp || files.some(isPdfAttachment)) && this.chatArea && this.isViewingSession(sessionId)) {
                 submission.pdfPreview = { id: this.generateId(), role: 'user', model: submission.model,
-                    content: rawContent.trim(), files: files.map(({ name, type, size }) => ({ name, type, size })) };
+                    content: rawContent.trim(), annotationLayout, annotationSources: annotations.sources, files: files.map(({ name, type, size }) => ({ name, type, size })) };
                 submission.controller.signal.addEventListener('abort', clearPdfIndicator, { once: true });
                 if (submission.consumeComposer && options.rawContent === undefined && options.files === undefined) {
                     submission.pdfDraft = this.buildCurrentChatbarState();
@@ -8589,6 +8602,10 @@ class ChatApp {
                 reasoningEnabled: submission.reasoningEnabled, reasoningEffort: submission.reasoningEffort,
                 memoryMode: Boolean(submission.memoryFeatureEnabled && submission.memoryMode) } };
             if (submission.pdfPreview) metadata.id = submission.pdfPreview.id;
+            if (submission.annotationLayout?.length) {
+                metadata.extra.annotationLayout = submission.annotationLayout;
+                metadata.extra.annotationSources = submission.annotationSources;
+            }
             if (hasFiles) {
                 // The files' bytes are saved with the message before decoding, so
                 // a reload or failed conversion keeps them retryable. Bytes, not
@@ -8613,8 +8630,11 @@ class ChatApp {
                 submission.accepted = true;
                 submission.messageId = message.id;
                 if (this.isViewingSession(session.id)) this.announceChatOperation('Message accepted.');
+                if (submission.consumeComposer && submission.annotationIds?.length) {
+                    this.chatArea?.clearComposerAnnotations?.(submission.annotationIds, session.id);
+                }
                 if (submission.consumeComposer && !submission.pdfDraft && this.isViewingSession(session.id)) {
-                    if (this.elements.messageInput.value === rawContent) {
+                    if (this.elements.messageInput.value === (submission.composerText ?? rawContent)) {
                         this.elements.messageInput.value = '';
                         dismissSubmittedPhoneKeyboard(this.elements.messageInput);
                     }
@@ -10086,6 +10106,10 @@ class ChatApp {
         const message = messages[messageIndex];
 
         // Update the message content and attachment set as one committed edit.
+        if (message.content !== newContent) {
+            delete message.annotationLayout;
+            delete message.annotationSources;
+        }
         message.content = newContent;
         message.files = draftFiles.length > 0 ? draftFiles : null;
         delete message.pendingFileObjects;
@@ -11860,6 +11884,9 @@ class ChatApp {
                 activeElement.isContentEditable
             );
 
+            // Enter and Space activate a focused control using its native click.
+            if ((e.key === 'Enter' || e.key === ' ') && e.target?.closest?.('button, summary, a[href], [role="button"]')) return;
+
             // Send message on Enter if no input is focused and there's unsent text.
             // Never from behind a dialog (Log in, Account, Welcome): the page
             // the message would go to is not the one the person is looking at.
@@ -11878,7 +11905,7 @@ class ChatApp {
                     streaming: this.isCurrentSessionStreaming() || !!pending,
                     draft: this.elements.messageInput?.value,
                     sendDisabled: this.elements.sendBtn.disabled,
-                    pendingText: pending ? pending.rawContent ?? '' : null
+                    pendingText: pending ? pending.composerText ?? pending.rawContent ?? '' : null
                 });
                 if (action === 'stop') {
                     this.stopCurrentSessionStreaming();
@@ -12211,7 +12238,8 @@ class ChatApp {
     }
 
     updateInputState() {
-        const hasContent = Boolean(this.elements.messageInput.value.trim() || this.uploadedFiles.length > 0);
+        const hasContent = Boolean(this.elements.messageInput.value.trim() || this.uploadedFiles.length > 0
+            || this.chatArea?.hasComposerAnnotations?.());
         const isStreaming = this.isCurrentSessionStreaming();
         const sessionId = this.state.currentSessionId;
         const isSwitchingSession = Boolean(this.sessionSwitchInFlight);

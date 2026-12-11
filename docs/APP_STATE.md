@@ -5,6 +5,113 @@ chat’s spent key before opening the stream, regeneration now renews it once an
 retries the edited prompt with the selected model and original turn settings.
 The retry uses the same pending assistant message and Stop controller.
 
+## 2026-11-30: "Add to chat" annotations beside Ask on selected response text
+
+- The selection popover (`ChatArea.ensureQuickAskPopover`) is one text-only
+  toolbar for dragged text, a double-clicked word or a selected paragraph.
+  A drag starting in a reply can finish in the chat margin. The document-level
+  mouseup handler checks the selected range there as well as inside the message list.
+  Both actions are covered by `node test-faults/selection-margin.mjs`.
+  A browser-generated trailing newline can put the DOM endpoint outside the
+  final reply. The toolbar clips it to the reply when the visible text agrees.
+  Each half ("Add to chat" or "Ask") fills edge to edge on hover (no
+  inset; the pill's `overflow: hidden` rounds the outer corners) with a
+  full-height hairline divider. Ask is unchanged (`.quick-ask-ask-btn`).
+- "Add to chat" (`ChatArea.addSelectionToChat` → `components/selectionAnnotations.js`)
+  opens a multiline comment card anchored to the selection. The selection toolbar
+  follows its passage on scroll and reappears when the passage scrolls back into
+  view. The card wraps and grows with its text and is clamped inside the chat
+  area (never over the header) when its passage scrolls away. The source remains
+  highlighted while the card is open. Browsers without CSS Custom Highlights paint
+  the visible selection rectangles separately so typing keeps its caret.
+  Shift+Enter adds a line. Enter or the checkmark saves the annotation, with or
+  without a comment. Esc discards it; a click elsewhere saves what was typed
+  (in edit mode, a cleared comment too) and dismisses only an empty new card.
+  If Send is already enabled, clicking it saves the open comment and includes it
+  in the message. When a new annotation is the only draft content, save it with
+  the checkmark or Enter to enable Send. A full `ChatArea.render` keeps the card:
+  `beforeRender` stores the mode, note and typed text, and `render()` (a
+  wrapper around `renderTranscript`) calls `resumeField` once in a `finally`,
+  for its own generation only, so early returns and errors never leave a stored
+  card to reopen later. It reopens on the re-found passage (capped quotes are
+  found by their selected text via `draftRange`), or saves the typing as a note
+  if the passage is gone or another chat is open. Only edit mode falls back to
+  the chip as its anchor. The card stays between the header and the composer
+  and inside the chat area horizontally. Edit mode labels the dialog "Edit
+  annotation". Nothing is sent yet.
+- Saved passages are unmarked. Opening a chip (draft or sent, any count) only
+  shows its list and never moves the chat. Hovering over the draft chip previews
+  its list without moving focus. Moving into the list keeps it open, and clicking
+  the chip pins it open. Keyboard activation and touch open the same list.
+  Selecting a note's quote glides to
+  its source (`highlight(…, { glide: true })`; instant under reduced motion and for
+  every programmatic scroll, such as reopening an editor) and highlights it for three seconds;
+  if the passage is gone, drafts and sent notes both toast "The original passage
+  is no longer available." A single draft reveals a small × on chip hover or
+  keyboard focus for direct removal. The chip reserves room for the × and keeps the same background
+  and width. Touch users can open the chip and remove the draft with the trash
+  button. In the list, the quote reveals its source, the pencil edits the comment,
+  and the trash button removes only that entry. Removing the last entry returns
+  focus to the composer and preserves the typed message.
+- Draft and sent notes share one look: the chip is the same 32px, 10px-radius,
+  13px tabular-number shape, and in both lists the quote is muted while the
+  comment is full color. Clickable sent quotes darken and underline on hover;
+  quotes without a saved locator stay plain.
+- On a composer send, `ChatApp.sendMessage` builds the content with
+  `composeAnnotatedMessage` (`domain/quickAsk.js`): each quote as a Markdown
+  quote (`formatSelectionQuote`), its comment, then the typed text. Sends with
+  explicit content (retry, edit) carry none. The accepted send clears only the
+  annotations it carried (`submission.annotationIds`). The composer is still
+  cleared by comparing it with the typed text (`submission.composerText`).
+  Scrub includes every queued quote and comment. A successful scrub of the
+  same draft moves the complete result into the textarea, with normal original
+  and redacted previews. A failed or superseded scrub preserves the draft.
+  A background send consumes only the annotation versions it captured.
+- After sending, the user row shows a right-aligned, expandable annotation
+  count and the separate typed prompt, if any. The model receives the selected quotes, comments and typed text.
+  The sent chip opens the note list and each available source passage. Replies
+  display as ordinary prose. Older model-written `[Annotation N]` marks are
+  hidden in the displayed answer. Only section lengths are
+  used to fold the prompt. New sends also retain the source message ID,
+  optional Parallel lane, offset and selection length for navigation. A source
+  must still match the saved quote before its text is highlighted. Older notes
+  without a locator and truncated excerpts retain their disclosure for review. Earlier flattened messages and
+  drafts converted to plain text by Scrub render as ordinary prompts.
+- Unsent annotations are per conversation, in memory for the tab (lost on reload).
+  After any `ChatArea.render` they are found again by text, nearest their old
+  offset (`locateTextSpan`); a quote that is gone keeps its list entry and is
+  still sent. Parallel quotes re-anchor within their original lane.
+- The quote text comes from `chat/ui/selectionMarkdown.js` over a saved
+  `range.cloneRange()`, built only when Add to chat is pressed
+  (`ChatArea.buildSelectionMarkdown`), not `selection.toString()`. A range
+  starting or ending inside a formula is widened to the whole `.katex` so its
+  TeX annotation is included. Formulas become `$tex$` / `$$tex$$` once
+  (hidden MathML and visible HTML would otherwise both appear); code-block
+  headers are dropped; `<pre>` becomes a fenced block whose spaces and blank
+  lines are kept exactly, with a fence longer than any backtick run inside;
+  a selection inside one block is fenced, or inline backticks when one line.
+  Inline `code` keeps backticks; links become `[text](url)` (http/https only;
+  link chips use their `data-url`; spaces, parentheses and angle brackets in
+  the URL are percent-encoded, brackets in the label escaped); headings keep
+  `#`, blockquotes `> `, `<hr>` becomes `---`; tables become GFM tables with a
+  separator after the first row and `|` escaped in cells; lists keep `- ` /
+  `N. `, loose-list paragraphs stay on the marker line, nested lists indent 3
+  spaces. Numbered items keep their live numbers: `buildSelectionMarkdown`
+  passes `rootList` (selection inside one list, whose clone has bare `<li>`s)
+  and `firstItemNumber` (live number of the first selected item). Known
+  limits: code inside a list item becomes a top-level block; a selection
+  starting in a nested numbered item may misnumber the outer item; rendered
+  text that looks like Markdown is not escaped. A display formula is widened
+  to its `.katex-display` so it stays `$$…$$`. `formatSelectionQuote` keeps fenced
+  lines verbatim. Capped at 20,000 chars (an open fence is closed with the
+  same fence). Falls back to the plain selection text if nothing is built.
+- Focus rings come from the global keyboard-only rule; the new controls add
+  none of their own. Marks, field, list and chip are hidden in print.
+- Tests: `test/domain/quickAsk.test.js`, `test/ui/selectionMarkdown.test.js`,
+  `test/components/selectionAnnotations.test.js`, `test/components/chatInputFeatures.test.js`,
+  and the Chromium flow `node test-faults/selection-annotations.mjs`.
+
+
 ## 2026-11-30 — Mistral Small 3.2 conversation titles (production candidate)
 
 Ticket and zkAPI chats use `mistralai/mistral-small-3.2-24b-instruct` for the

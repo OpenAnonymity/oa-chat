@@ -15,6 +15,7 @@ import themeManager from '../services/themeManager.js';
 import preferencesStore, { PREF_KEYS } from '../services/preferencesStore.js';
 import { exportAllData, exportChats } from '../services/globalExport.js';
 import { importFromFile, formatImportSummary } from '../services/globalImport.js';
+import { composeAnnotatedMessage } from '../domain/quickAsk.js';
 import scrubberService from '../services/scrubberService.js';
 import {
     renderEditableDiff,
@@ -277,7 +278,7 @@ export default class ChatInput {
                     streaming: this.app.isCurrentSessionStreaming() || !!pending,
                     draft: this.app.elements.messageInput.value,
                     sendDisabled: this.app.elements.sendBtn.disabled,
-                    pendingText: pending ? pending.rawContent ?? '' : null
+                    pendingText: pending ? pending.composerText ?? pending.rawContent ?? '' : null
                 });
                 if (action === 'stop') {
                     this.app.stopCurrentSessionStreaming();
@@ -977,7 +978,9 @@ export default class ChatInput {
     async runScrubberShortcut() {
         if (!this.requireFeature('scrubber') || this.scrubberState.isRunning) return;
         const input = this.app.elements.messageInput;
-        const text = input.value || '';
+        const typed = input.value || '';
+        const snapshot = this.app.composerAnnotations?.snapshot();
+        const text = composeAnnotatedMessage(snapshot?.annotations, typed);
         if (!text.trim()) {
             this.app.showToast('Nothing to scrub', 'error');
             return;
@@ -986,7 +989,7 @@ export default class ChatInput {
         let session = this.app.getCurrentSession();
         const navigationGeneration = this.app.sessionNavigationGeneration;
         const draftRevision = this.scrubberState.draftRevision;
-        const original = this.app.scrubberPending?.original || text;
+        const original = composeAnnotatedMessage(snapshot?.annotations, this.app.scrubberPending?.original || typed);
         const operation = this.app.beginFeatureOperation('scrubber', session);
         if (!operation) {
             this.app.showToast?.('Wait for the current chat action to finish before scrubbing.', 'info');
@@ -999,7 +1002,8 @@ export default class ChatInput {
         const ownsDraft = () => this.app.sessionNavigationGeneration === navigationGeneration
             && this.app.getCurrentSession()?.id === session?.id
             && this.scrubberState.draftRevision === draftRevision
-            && input.value === text;
+            && input.value === typed
+            && !this.app.composerAnnotations?.changedSince(snapshot);
         try {
             if (!session) {
                 let bound = false;
@@ -1037,11 +1041,12 @@ export default class ChatInput {
 
             trackFeatureUsage('scrubber_completed');
             const hasChanges = text.trim() !== result.text.trim();
+            if (snapshot?.ids.length) this.app.composerAnnotations.clear(snapshot.ids, session.id);
             input.value = result.text;
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.scrollTop = 0;
             input.setSelectionRange(0, 0);
-            this.app.scrubberPending = hasChanges ? {
+            this.app.scrubberPending = (hasChanges || original.trim() !== result.text.trim()) ? {
                 original,
                 redacted: result.text,
                 timestamp: Date.now()

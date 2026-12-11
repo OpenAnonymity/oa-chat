@@ -54,6 +54,12 @@ function imageToBase64(img) {
  * @param {HTMLElement} wrapper - The wrapper element containing messages
  */
 function styleUserBubbles(wrapper) {
+    wrapper.querySelectorAll('details.sent-annotations').forEach(details => {
+        // A cloned motion panel has no toggle listener to release its inert contents.
+        for (const button of details.querySelectorAll('.sent-annotation-source')) button.replaceWith(button.textContent);
+        details.replaceChildren(details.querySelector('summary'), details.querySelector('ol'));
+        details.open = true;
+    });
     wrapper.querySelectorAll('.message-user').forEach(el => {
         el.style.setProperty('background', '#dbeafe', 'important');
         el.style.setProperty('border', '1px solid #93c5fd', 'important');

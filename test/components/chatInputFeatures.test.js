@@ -502,3 +502,54 @@ test('theme click analytics distinguish changing custom choices from restoring S
         setFeatureUsageReporter(null);
     }
 });
+
+test('Scrub covers annotation-only drafts and retains the original for review', async () => {
+    const f = fixture();
+    const originalRedact = scrubberService.redactPrompt;
+    const note = { quote: 'Selected text', comment: 'mail@example.test' };
+    const original = '> Selected text\n\nmail@example.test';
+    const redacted = '> Selected text\n\n[EMAIL]';
+    const cleared = [];
+    f.app.composerAnnotations = {
+        snapshot: () => ({ ids: [42], annotations: [note] }),
+        changedSince: () => false,
+        clear: (...args) => cleared.push(args)
+    };
+    scrubberService.redactPrompt = async text => {
+        assert.equal(text, original);
+        return { success: true, text: redacted };
+    };
+    try {
+        await f.input.runScrubberShortcut();
+        assert.deepEqual(cleared, [[[42], 'owner']]);
+        assert.equal(f.messageInput.value, redacted);
+        assert.equal(f.app.scrubberPending.original, original);
+        assert.equal(f.app.scrubberPending.redacted, redacted);
+    } finally {
+        scrubberService.redactPrompt = originalRedact;
+    }
+});
+
+test('an annotation edited during Scrub keeps the draft and discards the stale result', async () => {
+    const f = fixture();
+    const originalRedact = scrubberService.redactPrompt;
+    const pending = deferred();
+    let changed = false;
+    f.messageInput.value = 'Follow up';
+    f.app.composerAnnotations = {
+        snapshot: () => ({ ids: [42], annotations: [{ quote: 'Selected text' }] }),
+        changedSince: () => changed,
+        clear: () => assert.fail('must keep edited annotations')
+    };
+    scrubberService.redactPrompt = () => pending.promise;
+    try {
+        const work = f.input.runScrubberShortcut();
+        changed = true;
+        pending.resolve({ success: true, text: 'Stale result' });
+        await work;
+        assert.equal(f.messageInput.value, 'Follow up');
+        assert.equal(f.app.scrubberPending, undefined);
+    } finally {
+        scrubberService.redactPrompt = originalRedact;
+    }
+});

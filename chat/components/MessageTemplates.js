@@ -1,3 +1,5 @@
+import { annotationIcon } from './sentAnnotations.js';
+import { readSentAnnotations } from '../domain/quickAsk.js';
 import { isPdfAttachment } from '../domain/pdfContent.js';
 /**
  * Message Templates Module
@@ -740,11 +742,34 @@ function buildUserMessage(message, options = {}) {
         `;
     }
 
+    const annotation = readSentAnnotations(message.content, message.annotationLayout);
+    const displayText = annotation ? annotation.text : message.content;
+    const annotationQuote = (note, index) => {
+        const source = message.annotationSources?.[index];
+        const quote = escapeHtml(note.quote);
+        if (!source?.messageId || typeof source.messageId !== 'string' ||
+            !Number.isSafeInteger(source.offset) || source.offset < 0 ||
+            !Number.isSafeInteger(source.length) || source.length < 1) return quote;
+        const lane = typeof source.laneId === 'string' ? ` data-lane="${escapeHtmlAttribute(source.laneId)}"` : '';
+        return `<button type="button" class="sent-annotation-source" title="Show original passage"
+            data-source-message="${escapeHtmlAttribute(source.messageId)}" data-offset="${source.offset}"
+            data-length="${source.length}"${lane}>${quote}</button>`;
+    };
+    const sentChip = annotation ? `
+        <details class="sent-annotations">
+            <summary>${annotationIcon}${annotation.notes.length} annotation${annotation.notes.length === 1 ? '' : 's'}</summary>
+            <ol>${annotation.notes.map((note, index) => `
+                <li tabindex="-1" id="sent-note-${escapeHtmlAttribute(message.id)}-${index + 1}" data-annotation-number="${index + 1}">
+                    <blockquote>${annotationQuote(note, index)}</blockquote>
+                    ${note.comment ? `<p>${escapeHtml(note.comment)}</p>` : ''}
+                </li>`).join('')}</ol>
+        </details>` : '';
+
     // Check if message is long enough to collapse
     // For scrubber messages, use max of original and redacted lengths to ensure button visibility is consistent
     const isLongMessage = message.scrubber
         ? Math.max(message.scrubber.original?.length || 0, message.scrubber.redacted?.length || 0) > USER_MESSAGE_COLLAPSE_THRESHOLD
-        : message.content && message.content.length > USER_MESSAGE_COLLAPSE_THRESHOLD;
+        : displayText && displayText.length > USER_MESSAGE_COLLAPSE_THRESHOLD;
     // Use persisted isCollapsed state for scrubber messages (defaults to collapsed)
     const isCollapsed = message.scrubber?.isCollapsed !== false;
     const collapsibleClass = isLongMessage ? `user-message-collapsible ${isCollapsed ? 'collapsed' : ''}` : '';
@@ -766,13 +791,14 @@ function buildUserMessage(message, options = {}) {
     return `
         <div class="${CLASSES.userWrapper}"${pdfSessionAttribute} data-message-id="${message.id}"${getRawContentAttribute(message.content)}>
             <div class="${CLASSES.userGroup}">
-                <div class="${CLASSES.userBubble} ${scrubberTogglableClass} ${heightLockedClass}" style="${lockedHeightStyle}">
+                ${sentChip}
+                ${annotation && !displayText && !fileAttachments ? '' : `<div class="${CLASSES.userBubble} ${scrubberTogglableClass} ${heightLockedClass}" style="${lockedHeightStyle}">
                     <div class="${CLASSES.userContent} ${collapsibleClass}">
                         ${fileAttachments}
-                        <p class="mb-0">${escapeHtml(message.content)}</p>
+                        <p class="mb-0">${escapeHtml(displayText)}</p>
                     </div>
                     ${showMoreBtn}
-                </div>
+                </div>`}
                 <div class="message-user-actions absolute top-full right-0 mt-1 flex items-center gap-1 z-10">
                     ${message.scrubber ? `
                     <button
@@ -2367,7 +2393,7 @@ function buildAssistantMessage(message, helpers, providerName, modelName, option
     `;
 
     return `
-        <div class="${CLASSES.assistantWrapper}" data-message-id="${message.id}"${scrubberRestoredAttribute}${getRawContentAttribute(message.content)}>
+        <div class="${CLASSES.assistantWrapper}" data-message-id="${message.id}"${message.isLocalOnly ? ' data-auxiliary-reply' : ''}${scrubberRestoredAttribute}${getRawContentAttribute(message.content)}>
             <div class="${CLASSES.assistantGroup}">
                 ${isMemoryAgent ? `
                 <div class="${CLASSES.assistantHeader}" data-assistant-header>
